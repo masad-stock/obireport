@@ -2,6 +2,7 @@
   "name": "obireport-root",
   "private": true,
   "scripts": {
+    "install": "cd obireport && npm ci",
     "build": "cd obireport && npm run build",
     "start": "cd obireport && npm run start"
   }
