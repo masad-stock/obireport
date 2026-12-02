@@ -1,6 +1,9 @@
 {
   "name": "obireport-root",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "install": "cd obireport && npm ci",
     "build": "cd obireport && npm run build",
