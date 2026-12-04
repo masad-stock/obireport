@@ -1,0 +1,98 @@
+{
+  "planHash": "13a3bf08f33d703d69d773c73cb67a632f28603d80fc41ff4cb2eb4933ab248c",
+  "phase": "postupgrade",
+  "recordedAtUtc": "2026-12-02T09:49:25.5569833Z",
+  "retryCount": 0,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "production-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E react-example@0.0.0 build\r\n\u003E vite build\r\n\r\n\u001B[33mYou are using Node.js 20.17.0. Vite requires Node.js version 20.19\u002B or 22.12\u002B. Please upgrade your Node.js version.\u001B[39m\r\n\u001B[33m(!) Your Vite config uses features that are unsupported by \u0060configLoader: \u0027native\u0027\u0060, which is planned to become the default in a future major version of Vite:\r\n  - \u0060__dirname\u0060 (vite.config.ts:22:40). Use \u0060import.meta.dirname\u0060 instead\r\nSet \u0060VITE_CONFIG_NATIVE_IGNORE_WARNING=true\u0060 to suppress this warning.\u001B[39m\r\n\u001B[36mvite v8.3.8 \u001B[32mbuilding client environment for production...\u001B[36m\u001B[39m\r\ntransforming...\r\n\u2713 1693 modules transformed.\r\nrendering chunks...\r\ncomputing gzip size...\r\ndist/index.html                   1.57 kB \u2502 gzip:   0.69 kB\r\ndist/assets/index-CL_7Blgw.css   50.27 kB \u2502 gzip:   8.94 kB\r\ndist/assets/index-31XmN30h.js   496.96 kB \u2502 gzip: 138.60 kB\r\n\r\n\u001B[32m\u2713 built in 4.10s\u001B[39m\r\n",
+        "durationMs": 13243
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "TAP version 13\r\n# Subtest: esbuild transforms TypeScript input\r\nok 1 - esbuild transforms TypeScript input\r\n  ---\r\n  duration_ms: 347.9591\r\n  ...\r\n1..1\r\n# tests 1\r\n# suites 0\r\n# pass 1\r\n# fail 0\r\n# cancelled 0\r\n# skipped 0\r\n# todo 0\r\n# duration_ms 1088.0748\r\n",
+        "durationMs": 1577,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      },
+      {
+        "name": "health-endpoint-200",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n{\u0022ok\u0022:true}\n--- server output ---\n\r\n\u003E react-example@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (0) from .env // tip: \u25C8 encrypted .env [www.dotenvx.com]\r\nR2 storage not configured - file uploads will fail\r\nRedis connection error: AggregateError [ECONNREFUSED]: \r\n    at internalConnectMultiple (node:net:1118:18)\r\n    at afterConnectMultiple (node:net:1685:7) {\r\n  code: \u0027ECONNREFUSED\u0027,\r\n  [errors]: [\r\n    Error: connect ECONNREFUSED ::1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027::1\u0027,\r\n      port: 6379\r\n    },\r\n    Error: connect ECONNREFUSED 127.0.0.1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027127.0.0.1\u0027,\r\n      port: 6379\r\n    }\r\n  ]\r\n}\r\nAggregateError [ECONNREFUSED]: \r\n    at internalConnectMultiple (node:net:1118:18)\r\n    at afterConnectMultiple (node:net:1685:7) {\r\n  code: \u0027ECONNREFUSED\u0027,\r\n  [errors]: [\r\n    Error: connect ECONNREFUSED ::1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027::1\u0027,\r\n      port: 6379\r\n    },\r\n    Error: connect ECONNREFUSED 127.0.0.1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027127.0.0.1\u0027,\r\n      port: 6379\r\n    }\r\n  ]\r\n}\r\nAggregateError [ECONNREFUSED]: \r\n    at internalConnectMultiple (node:net:1118:18)\r\n    at afterConnectMultiple (node:net:1685:7) {\r\n  code: \u0027ECONNREFUSED\u0027,\r\n  [errors]: [\r\n    Error: connect ECONNREFUSED ::1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027::1\u0027,\r\n      port: 6379\r\n    },\r\n    Error: connect ECONNREFUSED 127.0.0.1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027127.0.0.1\u0027,\r\n      port: 6379\r\n    }\r\n  ]\r\n}\r\nError: Connection is closed.\r\n    at EventEmitter.connectionCloseHandler (C:\\My Web Sites\\OBIREPORT\\node_modules\\ioredis\\built\\Redis.js:272:28)\r\n    at Object.onceWrapper (node:events:634:26)\r\n    at EventEmitter.emit (node:events:531:35)\r\n    at process.processTicksAndRejections (node:internal/process/task_queues:77:11)\r\nError: Connection is closed.\r\n    at EventEmitter.connectionCloseHandler (C:\\My Web Sites\\OBIREPORT\\node_modules\\ioredis\\built\\Redis.js:272:28)\r\n    at Object.onceWrapper (node:events:634:26)\r\n    at EventEmitter.emit (node:events:531:35)\r\n    at process.processTicksAndRejections (node:internal/process/task_queues:77:11)\r\nError: Connection is closed.\r\n    at EventEmitter.connectionCloseHandler (C:\\My Web Sites\\OBIREPORT\\node_modules\\ioredis\\built\\Redis.js:272:28)\r\n    at Object.onceWrapper (node:events:634:26)\r\n    at EventEmitter.emit (node:events:531:35)\r\n    at process.processTicksAndRejections (node:internal/process/task_queues:77:11)\r\nAggregateError [ECONNREFUSED]: \r\n    at internalConnectMultiple (node:net:1118:18)\r\n    at afterConnectMultiple (node:net:1685:7) {\r\n  code: \u0027ECONNREFUSED\u0027,\r\n  [errors]: [\r\n    Error: connect ECONNREFUSED ::1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n      syscall: \u0027connect\u0027,\r\n      address: \u0027::1\u0027,\r\n      port: 6379\r\n    },\r\n    Error: connect ECONNREFUSED 127.0.0.1:6379\r\n        at createConnectionError (node:net:1648:14)\r\n        at afterConnectMultiple (node:net:1678:16) {\r\n      errno: -4078,\r\n      code: \u0027ECONNREFUSED\u0027,\r\n     \n\u2026[truncated]",
+        "durationMs": 21672
+      }
+    ],
+    "executions": [
+      {
+        "source": "production-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "C:\\My Web Sites\\OBIREPORT\\obireport",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "args": [
+          "--test",
+          ".tsupgrader/runtime-validation/esbuild.test.mjs"
+        ],
+        "cwd": "C:\\My Web Sites\\OBIREPORT\\obireport",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "health-endpoint-200",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\My Web Sites\\OBIREPORT\\obireport",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}

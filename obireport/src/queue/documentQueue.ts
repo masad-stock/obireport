@@ -2,53 +2,66 @@ import { Queue, QueueEvents, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { processDocumentJob } from './workers.ts';
 
-const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
+const REDIS_URL = process.env.REDIS_URL?.trim();
 const QUEUE_CONCURRENCY = Number(process.env.QUEUE_CONCURRENCY) || 2;
 
-const connection = new IORedis(REDIS_URL, {
-  maxRetriesPerRequest: null,
-  retryStrategy: (times) => Math.min(times * 100, 3000),
-  lazyConnect: true,
-});
+let connection: IORedis | null = null;
+let documentQueue: Queue | null = null;
+let documentQueueEvents: QueueEvents | null = null;
 
-connection.on('error', (err) => {
-  console.error('Redis connection error:', err);
-});
+function initConnection() {
+  if (!REDIS_URL) {
+    console.log('REDIS_URL not set - BullMQ queue disabled');
+    return;
+  }
 
-connection.on('connect', () => {
-  console.log('Redis connected for BullMQ');
-});
+  connection = new IORedis(REDIS_URL, {
+    maxRetriesPerRequest: null,
+    retryStrategy: (times) => Math.min(times * 100, 3000),
+    lazyConnect: true,
+  });
 
-export const documentQueue = new Queue('document-processing', {
-  connection,
-  defaultJobOptions: {
-    attempts: 3,
-    backoff: {
-      type: 'exponential',
-      delay: 60000, // 1 min, 5 min, 15 min
+  connection.on('error', (err) => {
+    console.error('Redis connection error:', err);
+  });
+
+  connection.on('connect', () => {
+    console.log('Redis connected for BullMQ');
+  });
+
+  documentQueue = new Queue('document-processing', {
+    connection,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: {
+        type: 'exponential',
+        delay: 60000,
+      },
+      removeOnComplete: 100,
+      removeOnFail: 50,
     },
-    removeOnComplete: 100,
-    removeOnFail: 50,
-  },
-});
+  });
 
-export const documentQueueEvents = new QueueEvents('document-processing', { connection });
+  documentQueueEvents = new QueueEvents('document-processing', { connection });
 
-documentQueueEvents.on('completed', ({ jobId, returnvalue }) => {
-  console.log(`Job ${jobId} completed:`, returnvalue);
-});
+  documentQueueEvents.on('completed', ({ jobId, returnvalue }) => {
+    console.log(`Job ${jobId} completed:`, returnvalue);
+  });
 
-documentQueueEvents.on('failed', ({ jobId, failedReason }) => {
-  console.error(`Job ${jobId} failed:`, failedReason);
-});
+  documentQueueEvents.on('failed', ({ jobId, failedReason }) => {
+    console.error(`Job ${jobId} failed:`, failedReason);
+  });
 
-documentQueueEvents.on('stalled', ({ jobId }) => {
-  console.warn(`Job ${jobId} stalled`);
-});
+  documentQueueEvents.on('stalled', ({ jobId }) => {
+    console.warn(`Job ${jobId} stalled`);
+  });
 
-documentQueueEvents.on('progress', ({ jobId, data }) => {
-  console.log(`Job ${jobId} progress:`, data);
-});
+  documentQueueEvents.on('progress', ({ jobId, data }) => {
+    console.log(`Job ${jobId} progress:`, data);
+  });
+}
+
+initConnection();
 
 export async function enqueueDocumentJob(jobData: {
   userId: number;
@@ -58,11 +71,19 @@ export async function enqueueDocumentJob(jobData: {
   storagePath: string;
   extractedText: string;
 }): Promise<string> {
+  if (!documentQueue) {
+    throw new Error('Queue not initialized - REDIS_URL not configured');
+  }
   const job = await documentQueue.add('process-document', jobData);
   return job.id!;
 }
 
-export async function startQueueWorker(): Promise<Worker> {
+export async function startQueueWorker(): Promise<Worker | null> {
+  if (!REDIS_URL || !connection) {
+    console.log('REDIS_URL not configured - queue worker not started');
+    return null;
+  }
+
   await connection.connect();
 
   const worker = new Worker(
@@ -89,8 +110,12 @@ export async function startQueueWorker(): Promise<Worker> {
 }
 
 export async function closeQueue(): Promise<void> {
-  await documentQueue.close();
-  await documentQueueEvents.close();
-  await connection.quit();
+  if (documentQueue) await documentQueue.close();
+  if (documentQueueEvents) await documentQueueEvents.close();
+  if (connection) await connection.quit();
   console.log('Queue connections closed');
+}
+
+export function isQueueEnabled(): boolean {
+  return !!REDIS_URL;
 }

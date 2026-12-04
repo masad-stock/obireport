@@ -773,12 +773,19 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    try {
+      console.log('Starting Vite dev server...');
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      console.log('Vite dev server created successfully');
+      app.use(vite.middlewares);
+    } catch (err) {
+      console.error('Failed to create Vite dev server:', err);
+      process.exit(1);
+    }
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distPath)) {
@@ -801,8 +808,24 @@ async function startServer() {
     console.warn('REDIS_URL not configured - queue worker not started');
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ObiReport server listening on http://0.0.0.0:${PORT}`);
+  let server: ReturnType<typeof app.listen>;
+  try {
+    server = app.listen(PORT, '0.0.0.0', () => {
+      console.log(`ObiReport server listening on http://0.0.0.0:${PORT}`);
+      console.log('Server address:', server.address());
+    });
+  } catch (err) {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  }
+
+  server.on('error', (err) => {
+    console.error('Server error:', err);
+  });
+
+  server.on('listening', () => {
+    console.log('Server listening event fired');
+    console.log('Server address after listening:', server.address());
   });
 }
 
