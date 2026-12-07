@@ -1,41 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { Mail, Lock, User, Eye, EyeOff, Loader2 } from 'lucide-react';
-import { signInWithEmailAndPassword, sendPasswordResetEmail, type AuthError } from 'firebase/auth';
-import { auth } from '../../lib/firebase';
 import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../hooks/useTheme';
 import type { ThemeMode } from '../../hooks/useTheme';
 import { formatAuthError } from '../../utils/formatters';
+import { signInWithEmail, signUpWithEmail, signInWithGoogle, resetPassword, updatePassword } from '../../lib/supabaseClient';
 
 interface AuthPageProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
 }
 
-function formatError(authError: AuthError): string {
-  switch (authError.code) {
-    case 'auth/invalid-email':
-      return 'Invalid email address.';
-    case 'auth/user-disabled':
-      return 'This account has been disabled.';
-    case 'auth/user-not-found':
-    case 'auth/wrong-password':
-    case 'auth/invalid-credential':
-      return 'Invalid email or password.';
-    case 'auth/too-many-requests':
-      return 'Too many failed attempts. Please try again later.';
-    case 'auth/weak-password':
-      return 'Password should be at least 6 characters.';
-    case 'auth/email-already-in-use':
-      return 'An account with this email already exists.';
-    default:
-      return authError.message;
-  }
-}
-
 export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
-  const { signInWithGoogle, signingIn: googleSigningIn, authError, refreshProfile } = useAuth();
-  const { theme: currentTheme, toggleTheme } = useTheme();
+  const { signInWithGoogle: signInWithGoogleAuth, refreshProfile } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -50,12 +27,16 @@ export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
     setLoading(true);
 
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      const { error } = await signInWithEmail(email, password);
+      if (error) {
+        setError(formatAuthError({ message: error }));
+        return;
+      }
       await refreshProfile();
       setSuccess('Signed in successfully!');
     } catch (err) {
-      const authErr = err as AuthError;
-      setError(formatError(authErr));
+      const msg = err instanceof Error ? err.message : 'Sign in failed.';
+      setError(formatAuthError({ message: msg }));
     } finally {
       setLoading(false);
     }
@@ -68,23 +49,28 @@ export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
     }
     setError(null);
     try {
-      await sendPasswordResetEmail(auth, email);
+      const { error } = await resetPassword(email);
+      if (error) {
+        setError(formatAuthError({ message: error }));
+        return;
+      }
       setSuccess('Password reset email sent! Check your inbox.');
     } catch (err) {
-      const authErr = err as AuthError;
-      setError(formatError(authErr));
+      const msg = err instanceof Error ? err.message : 'Failed to send reset email.';
+      setError(formatAuthError({ message: msg }));
     }
   };
 
   const handleGoogleSignIn = async () => {
     setError(null);
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const authErr = err as AuthError;
-      if (authErr.code !== 'auth/popup-closed-by-user') {
-        setError(formatError(authErr));
+      const { error } = await signInWithGoogle();
+      if (error) {
+        setError(error);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setError(formatAuthError({ message: msg }));
     }
   };
 
@@ -196,7 +182,7 @@ export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={googleSigningIn || loading}
+              disabled={loading}
               className="mt-4 w-full min-h-[48px] py-2.5 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24">
@@ -217,7 +203,7 @@ export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                 />
               </svg>
-              {googleSigningIn ? 'Signing in...' : 'Continue with Google'}
+              {loading ? 'Signing in...' : 'Continue with Google'}
             </button>
           </div>
         </div>
@@ -234,7 +220,7 @@ export function LoginPage({ theme, onToggleTheme }: AuthPageProps) {
 }
 
 export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
-  const { signInWithGoogle, signingIn: googleSigningIn, authError, refreshProfile } = useAuth();
+  const { signInWithGoogle: signInWithGoogleAuth, refreshProfile } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -262,15 +248,9 @@ export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, fullName: fullName.trim() }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Registration failed.');
+      const { error } = await signUpWithEmail(email, password, fullName.trim());
+      if (error) {
+        setError(formatAuthError({ message: error }));
         return;
       }
 
@@ -279,8 +259,9 @@ export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
       setPassword('');
       setConfirmPassword('');
       setFullName('');
-    } catch {
-      setError('Registration failed. Please try again.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Registration failed.';
+      setError(formatAuthError({ message: msg }));
     } finally {
       setLoading(false);
     }
@@ -289,12 +270,13 @@ export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
   const handleGoogleSignIn = async () => {
     setError(null);
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const authErr = err as AuthError;
-      if (authErr.code !== 'auth/popup-closed-by-user') {
-        setError(formatError(authErr));
+      const { error } = await signInWithGoogle();
+      if (error) {
+        setError(error);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setError(formatAuthError({ message: msg }));
     }
   };
 
@@ -440,7 +422,7 @@ export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={googleSigningIn || loading}
+              disabled={loading}
               className="mt-4 w-full min-h-[48px] py-2.5 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-300 flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24">
@@ -461,7 +443,7 @@ export function RegisterPage({ theme, onToggleTheme }: AuthPageProps) {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                 />
               </svg>
-              {googleSigningIn ? 'Signing in...' : 'Continue with Google'}
+              {loading ? 'Signing in...' : 'Continue with Google'}
             </button>
           </div>
         </div>
@@ -495,10 +477,15 @@ export function ForgotPasswordPage({ theme, onToggleTheme }: AuthPageProps) {
 
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, email);
+      const { error } = await resetPassword(email);
+      if (error) {
+        setError(formatAuthError({ message: error }));
+        return;
+      }
       setSuccess('If an account exists, a password reset link has been sent.');
-    } catch {
-      setError('Failed to send reset email. Please try again.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send reset email.';
+      setError(formatAuthError({ message: msg }));
     } finally {
       setLoading(false);
     }
@@ -582,18 +569,10 @@ export function ResetPasswordPage({ theme, onToggleTheme }: AuthPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const urlParams = new URLSearchParams(window.location.search);
-  const oobCode = urlParams.get('oobCode');
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-
-    if (!oobCode) {
-      setError('Invalid or expired reset link.');
-      return;
-    }
 
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
@@ -607,15 +586,9 @@ export function ResetPasswordPage({ theme, onToggleTheme }: AuthPageProps) {
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oobCode, newPassword: password }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Password reset failed.');
+      const { error } = await updatePassword(password);
+      if (error) {
+        setError(formatAuthError({ message: error }));
         return;
       }
 
@@ -623,27 +596,13 @@ export function ResetPasswordPage({ theme, onToggleTheme }: AuthPageProps) {
       setTimeout(() => {
         window.location.href = '/login';
       }, 2000);
-    } catch {
-      setError('Password reset failed. Please try again.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Password reset failed.';
+      setError(formatAuthError({ message: msg }));
     } finally {
       setLoading(false);
     }
   };
-
-  if (!oobCode) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4">
-        <div className="w-full max-w-md text-center">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8">
-            <p className="text-red-700 dark:text-red-300">Invalid or expired reset link.</p>
-            <a href="/forgot-password" className="mt-4 inline-block text-blue-700 dark:text-blue-400 hover:underline">
-              Request a new link
-            </a>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4">
@@ -737,79 +696,6 @@ export function ResetPasswordPage({ theme, onToggleTheme }: AuthPageProps) {
               Back to sign in
             </a>
           </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function VerifyEmailPage({ theme, onToggleTheme }: AuthPageProps) {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-
-  const urlParams = new URLSearchParams(window.location.search);
-  const oobCode = urlParams.get('oobCode');
-
-  const handleVerify = async () => {
-    if (!oobCode) {
-      setError('Invalid verification link.');
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const res = await fetch('/api/auth/verify-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oobCode }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Verification failed.');
-        return;
-      }
-
-      setSuccess('Email verified successfully! Redirecting to sign in...');
-      setTimeout(() => {
-        window.location.href = '/login';
-      }, 2000);
-    } catch {
-      setError('Verification failed. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Auto-verify on mount
-  if (oobCode) {
-    // Trigger verification automatically
-    setTimeout(handleVerify, 500);
-  }
-
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4">
-      <div className="w-full max-w-md text-center">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8">
-          {loading ? (
-            <>
-              <div className="w-12 h-12 border-4 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
-              <p className="mt-4 text-slate-600 dark:text-slate-400">Verifying your email...</p>
-            </>
-          ) : error ? (
-            <>
-              <p className="text-red-700 dark:text-red-300 font-medium">{error}</p>
-              <a href="/register" className="mt-4 inline-block text-blue-700 dark:text-blue-400 hover:underline">
-                Try registering again
-              </a>
-            </>
-          ) : success ? (
-            <p className="text-emerald-700 dark:text-emerald-300 font-medium">{success}</p>
-          ) : (
-            <p className="text-slate-600 dark:text-slate-400">Invalid verification link.</p>
-          )}
         </div>
       </div>
     </div>

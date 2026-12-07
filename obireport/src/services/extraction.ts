@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import mammoth from 'mammoth';
 import { extractText as extractPdfText } from 'unpdf';
-import { putObject, deleteObject, buildStorageKey } from './storage.ts';
+import { uploadFile, deleteFile, downloadFile, buildStorageKey } from './storage.ts';
 
 export const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -56,7 +56,7 @@ export function detectDocumentType(filename: string, mimetype: string): 'pdf' | 
 }
 
 export async function saveAndExtractDocument(params: {
-  userId: number;
+  userId: string;
   originalName: string;
   mimetype: string;
   buffer: Buffer;
@@ -102,7 +102,7 @@ export async function saveAndExtractDocument(params: {
   const storageKey = buildStorageKey(params.userId, fileType);
   const contentType = CONTENT_TYPE_MAP[fileType];
 
-  await putObject(storageKey, params.buffer, contentType);
+  await uploadFile(storageKey, params.buffer, contentType);
 
   return {
     safeOriginalName,
@@ -113,15 +113,13 @@ export async function saveAndExtractDocument(params: {
   };
 }
 
-export async function deleteStoredFile(userId: number, storagePath: string): Promise<void> {
-  try {
-    await deleteObject(storagePath);
-  } catch (err: unknown) {
-    console.error('Failed to remove stored document file from R2:', err);
+export async function deleteStoredFile(userId: string, storagePath: string): Promise<void> {
+  if (!storagePath.startsWith(`${userId}/`)) {
+    throw new Error('Document storage path does not belong to the authenticated user.');
   }
+  await deleteFile(storagePath);
 }
 
 export async function getStoredFileBuffer(storagePath: string): Promise<Buffer> {
-  const { getObject } = await import('./storage.ts');
-  return getObject(storagePath);
+  return downloadFile(storagePath);
 }

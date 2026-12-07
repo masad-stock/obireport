@@ -1,5 +1,4 @@
 import { Resend } from 'resend';
-import { adminAuth } from '../lib/firebase-admin.ts';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const EMAIL_FROM = process.env.EMAIL_FROM || 'ObiReport <noreply@obireport.app>';
@@ -15,90 +14,6 @@ function getResendClient(): Resend {
     resend = new Resend(RESEND_API_KEY);
   }
   return resend;
-}
-
-export async function sendVerificationEmail(email: string, uid: string): Promise<void> {
-  try {
-    const link = await adminAuth.generateEmailVerificationLink(email, {
-      url: `${APP_URL}/verify-email`,
-      handleCodeInApp: true,
-    });
-
-    const client = getResendClient();
-    await client.emails.send({
-      from: EMAIL_FROM,
-      to: email,
-      subject: 'Verify your ObiReport account',
-      html: `
-        <div style="font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">
-          <h1 style="color: #1e293b; font-size: 24px;">Welcome to ObiReport</h1>
-          <p style="color: #475569; font-size: 16px; line-height: 1.6;">
-            Thanks for signing up! Please verify your email address to activate your account.
-          </p>
-          <p style="text-align: center; margin: 32px 0;">
-            <a href="${link}" style="display: inline-block; background: #1d4ed8; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: 600;">
-              Verify Email Address
-            </a>
-          </p>
-          <p style="color: #94a3b8; font-size: 14px;">
-            If the button doesn't work, copy this link:<br>
-            <a href="${link}" style="color: #1d4ed8; word-break: break-all;">${link}</a>
-          </p>
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
-          <p style="color: #94a3b8; font-size: 12px;">
-            This link expires in 1 hour. If you didn't create an account, you can safely ignore this email.
-          </p>
-        </div>
-      `,
-    });
-
-    console.log(`Verification email sent to ${email}`);
-  } catch (error) {
-    console.error('Failed to send verification email:', error);
-    throw new Error('Failed to send verification email');
-  }
-}
-
-export async function sendPasswordResetEmail(email: string): Promise<void> {
-  try {
-    const link = await adminAuth.generatePasswordResetLink(email, {
-      url: `${APP_URL}/reset-password`,
-      handleCodeInApp: true,
-    });
-
-    const client = getResendClient();
-    await client.emails.send({
-      from: EMAIL_FROM,
-      to: email,
-      subject: 'Reset your ObiReport password',
-      html: `
-        <div style="font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">
-          <h1 style="color: #1e293b; font-size: 24px;">Password Reset Request</h1>
-          <p style="color: #475569; font-size: 16px; line-height: 1.6;">
-            We received a request to reset your ObiReport password. Click the button below to create a new password.
-          </p>
-          <p style="text-align: center; margin: 32px 0;">
-            <a href="${link}" style="display: inline-block; background: #1d4ed8; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: 600;">
-              Reset Password
-            </a>
-          </p>
-          <p style="color: #94a3b8; font-size: 14px;">
-            If the button doesn't work, copy this link:<br>
-            <a href="${link}" style="color: #1d4ed8; word-break: break-all;">${link}</a>
-          </p>
-          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
-          <p style="color: #94a3b8; font-size: 12px;">
-            This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.
-          </p>
-        </div>
-      `,
-    });
-
-    console.log(`Password reset email sent to ${email}`);
-  } catch (error) {
-    console.error('Failed to send password reset email:', error);
-    throw new Error('Failed to send password reset email');
-  }
 }
 
 export async function sendPaymentReceiptEmail(
@@ -143,7 +58,7 @@ export async function sendPaymentReceiptEmail(
             </table>
           </div>
           <p style="color: #475569; font-size: 16px; line-height: 1.6;">
-            Your credits are now available in your <a href="${APP_URL}/dashboard" style="color: #1d4ed8;">ObiReport dashboard</a>.
+            Your credits are now available in your <a href="${process.env.APP_URL || 'http://localhost:3000'}/dashboard" style="color: #1d4ed8;">ObiReport dashboard</a>.
           </p>
           <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;">
           <p style="color: #94a3b8; font-size: 12px;">

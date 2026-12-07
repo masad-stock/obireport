@@ -1,6 +1,5 @@
 export interface UserProfile {
-  id: number;
-  uid: string;
+  id: string;
   email: string;
   fullName: string | null;
   avatarUrl: string | null;
@@ -29,6 +28,7 @@ export interface ReportPassage {
 }
 
 export interface ReportDetails {
+  [key: string]: unknown;
   engineLabel: string;
   overallVerdict: string;
   aiSignalsSummary: string;
@@ -47,7 +47,7 @@ export type DocumentStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
 export interface DocumentSummary {
   id: string;
-  userId: number;
+  userId: string;
   filename: string;
   fileSize: number;
   fileType: string;
@@ -70,7 +70,7 @@ export interface DocumentDetail extends DocumentSummary {
 }
 
 export interface DocumentListResponse {
-  items: DocumentSummary[];
+  documents: DocumentSummary[];
   total: number;
   page: number;
   limit: number;
@@ -90,7 +90,7 @@ export interface CreditPackage {
 
 export interface PaymentRecord {
   id: string;
-  userId: number;
+  userId: string;
   documentId: string | null;
   amountCents: number;
   creditsPurchased: number;

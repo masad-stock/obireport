@@ -1,39 +1,40 @@
+import './src/load-env.ts';
+
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import {
-  createPendingDocument,
-  deleteUserDocument,
+  createDocument,
+  deleteDocument,
   getUserDashboardStats,
-  getUserDocumentById,
-  listUserDocuments,
-  markDocumentCompleted,
-  markDocumentFailedAndRefundCredit,
+  getDocumentById,
+  listDocuments,
   reserveCreditAndStartProcessing,
-} from './src/db/documents.ts';
+} from './src/db/supabase.ts';
 import {
-  attachGatewayTransaction,
-  createPaymentRecord,
-  listUserPayments,
-  markPaymentFailed,
+  createPayment,
+  listPayments,
   reconcilePaymentWebhook,
-} from './src/db/payments.ts';
-import { updateUserDisplayName } from './src/db/users.ts';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
-import { adminAuth } from './src/lib/firebase-admin.ts';
-import { sendVerificationEmail, sendPasswordResetEmail, sendPaymentReceiptEmail } from './src/services/email.ts';
-import { analyzeDocumentContent, isTurnitinConfigured } from './src/services/analyzer.ts';
+  attachGatewayTransaction,
+  getPaymentByReference,
+  getPaymentByGatewayId,
+  getUserCredits,
+  updatePayment,
+} from './src/db/supabase.ts';
+import { updateUserDisplayName } from './src/db/supabase.ts';
+import { toDocumentDetail, toDocumentSummary, toPaymentRecord, toUserProfile } from './src/db/mappers.ts';
+import { authenticated, requireAuth } from './src/middleware/auth.ts';
+import { sendPaymentReceiptEmail } from './src/services/email.ts';
+import { isTurnitinConfigured } from './src/services/analyzer.ts';
 import {
   deleteStoredFile,
   MAX_FILE_SIZE_BYTES,
   saveAndExtractDocument,
 } from './src/services/extraction.ts';
 import { generateReportPdfBuffer } from './src/services/pdfExport.ts';
-import { initR2Client } from './src/services/storage.ts';
-import { enqueueDocumentJob, startQueueWorker, closeQueue } from './src/queue/documentQueue.ts';
+import { processPendingDocuments, startDocumentWorker } from './src/queue/processor.ts';
 import {
   CREDIT_PACKAGES,
   initiateStkPush,
@@ -45,27 +46,11 @@ import {
   SimulinkPayError,
 } from './src/services/simulinkpay.ts';
 
-dotenv.config();
-
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-
-// Initialize R2 client
-if (process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY && process.env.R2_BUCKET) {
-  initR2Client({
-    accountId: process.env.R2_ACCOUNT_ID,
-    accessKeyId: process.env.R2_ACCESS_KEY_ID,
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
-    bucket: process.env.R2_BUCKET,
-    publicUrl: process.env.R2_PUBLIC_URL,
-  });
-  console.log('R2 storage initialized');
-} else {
-  console.warn('R2 storage not configured - file uploads will fail');
-}
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -91,38 +76,33 @@ const upload = multer({
   },
 });
 
-// Queue-based document processing
-async function enqueueAnalysisJob(params: {
-  userId: number;
-  documentId: string;
-  filename: string;
-  fileType: string;
-  storagePath: string;
-  extractedText: string;
-}) {
-  await enqueueDocumentJob(params);
-}
-
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    service: 'obireport-api',
+    timestamp: new Date().toISOString(),
+  });
 });
 
-// Auth / Profile endpoint
-app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
+// Config endpoint
+app.get('/api/config', (_req: Request, res: Response) => {
+  res.json({
+    turnitinConfigured: isTurnitinConfigured(),
+    simulinkpayConfigured: isSimulinkPayConfigured(),
+    packages: CREDIT_PACKAGES.map((creditPackage) => ({
+      ...creditPackage,
+      amountCents: creditPackage.amountKes * 100,
+    })),
+  });
+});
+
+// Get current user
+app.get('/api/auth/me', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const stats = await getUserDashboardStats(user.id);
+    const stats = await getUserDashboardStats(req.user.id);
     res.json({
-      user: {
-        id: user.id,
-        uid: user.uid,
-        email: user.email,
-        fullName: user.fullName,
-        avatarUrl: user.avatarUrl,
-        credits: user.credits,
-        createdAt: user.createdAt,
-      },
+      user: toUserProfile(req.user),
       stats,
       integrations: {
         turnitinConfigured: isTurnitinConfigured(),
@@ -130,387 +110,81 @@ app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => 
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to load profile.';
+    const message = error instanceof Error ? error.message : 'Failed to load account.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-app.patch('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
+// List documents
+app.get('/api/documents', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const rawName = (req.body as { fullName?: unknown })?.fullName;
-    if (typeof rawName !== 'string' || rawName.trim().length < 2 || rawName.trim().length > 100) {
-      res.status(400).json({ error: 'Display name must be between 2 and 100 characters.' });
-      return;
-    }
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
+    const status = req.query.status as string;
+    const search = req.query.search as string;
+    const sortBy = req.query.sortBy as string;
+    const sortOrder = req.query.sortDir === 'asc' ? 'asc' : 'desc';
+    const scoreRange = ['low', 'moderate', 'high'].includes(req.query.scoreRange as string)
+      ? (req.query.scoreRange as 'low' | 'moderate' | 'high')
+      : 'all';
 
-    const updated = await updateUserDisplayName(user.id, rawName.trim());
-    if (!updated) {
-      res.status(404).json({ error: 'User profile not found.' });
-      return;
-    }
-
-    res.json({
-      user: {
-        id: updated.id,
-        uid: updated.uid,
-        email: updated.email,
-        fullName: updated.fullName,
-        avatarUrl: updated.avatarUrl,
-        credits: updated.credits,
-        createdAt: updated.createdAt,
-      },
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to update profile.';
-    res.status(500).json({ error: message });
-  }
-});
-// Email/Password Registration
-app.post('/api/auth/register', async (req: Request, res: Response) => {
-  try {
-    const { email, password, fullName } = req.body as { email?: string; password?: string; fullName?: string };
-
-    if (!email || !password) {
-      res.status(400).json({ error: 'Email and password are required.' });
-      return;
-    }
-
-    if (typeof email !== 'string' || !email.includes('@')) {
-      res.status(400).json({ error: 'Invalid email address.' });
-      return;
-    }
-
-    if (typeof password !== 'string' || password.length < 8) {
-      res.status(400).json({ error: 'Password must be at least 8 characters.' });
-      return;
-    }
-
-    if (fullName && (typeof fullName !== 'string' || fullName.trim().length < 2 || fullName.trim().length > 100)) {
-      res.status(400).json({ error: 'Display name must be between 2 and 100 characters.' });
-      return;
-    }
-
-    // Check if user already exists
-    try {
-      await adminAuth.getUserByEmail(email);
-      res.status(409).json({ error: 'An account with this email already exists.' });
-      return;
-    } catch {
-      // User doesn't exist, continue
-    }
-
-    // Create user in Firebase Auth
-    const userRecord = await adminAuth.createUser({
-      email,
-      password,
-      displayName: fullName?.trim() || undefined,
-      emailVerified: false,
-    });
-
-    // Send verification email
-    try {
-      await sendVerificationEmail(email, userRecord.uid);
-    } catch (emailError) {
-      console.warn('Failed to send verification email:', emailError);
-    }
-
-    res.status(201).json({
-      message: 'Account created successfully. Please check your email to verify your account.',
-      uid: userRecord.uid,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Registration failed.';
-    res.status(500).json({ error: message });
-  }
-});
-
-// Email/Password Login (handled client-side via Firebase JS SDK)
-// Server just verifies ID token via existing /api/auth/me
-
-// Forgot Password - Send reset email
-app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
-  try {
-    const { email } = req.body as { email?: string };
-
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
-      res.status(400).json({ error: 'Valid email is required.' });
-      return;
-    }
-
-    // Check if user exists (don't reveal if not)
-    try {
-      await adminAuth.getUserByEmail(email);
-    } catch {
-      // User doesn't exist, but we return success for security
-      res.json({ message: 'If an account exists, a password reset link has been sent.' });
-      return;
-    }
-
-    // Send password reset email
-    try {
-      await sendPasswordResetEmail(email);
-    } catch (emailError) {
-      console.warn('Failed to send password reset email:', emailError);
-    }
-
-    res.json({ message: 'If an account exists, a password reset link has been sent.' });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to process request.';
-    res.status(500).json({ error: message });
-  }
-});
-
-// Verify Email (handle Firebase email verification link)
-app.post('/api/auth/verify-email', async (req: Request, res: Response) => {
-  try {
-    const { oobCode } = req.body as { oobCode?: string };
-
-    if (!oobCode || typeof oobCode !== 'string') {
-      res.status(400).json({ error: 'Invalid verification code.' });
-      return;
-    }
-
-    await (adminAuth as any).verifyEmailVerificationCode(oobCode);
-
-    res.json({ message: 'Email verified successfully. You can now sign in.' });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Email verification failed.';
-    res.status(400).json({ error: message });
-  }
-});
-
-// Reset Password (handle Firebase password reset link)
-app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
-  try {
-    const { oobCode, newPassword } = req.body as { oobCode?: string; newPassword?: string };
-
-    if (!oobCode || typeof oobCode !== 'string') {
-      res.status(400).json({ error: 'Invalid reset code.' });
-      return;
-    }
-
-    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
-      res.status(400).json({ error: 'New password must be at least 8 characters.' });
-      return;
-    }
-
-    await (adminAuth as any).verifyPasswordResetCode(oobCode);
-    await (adminAuth as any).confirmPasswordReset(oobCode, newPassword);
-
-    res.json({ message: 'Password reset successful. You can now sign in with your new password.' });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Password reset failed.';
-    res.status(400).json({ error: message });
-  }
-});
-
-// List documents with pagination & filtering
-app.get('/api/documents', requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const user = req.dbUser!;
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 10;
-    const status = typeof req.query.status === 'string' ? req.query.status : 'all';
-    const search = typeof req.query.search === 'string' ? req.query.search : '';
-    const scoreRangeRaw = typeof req.query.scoreRange === 'string' ? req.query.scoreRange : 'all';
-    const scoreRange =
-      scoreRangeRaw === 'low' || scoreRangeRaw === 'moderate' || scoreRangeRaw === 'high'
-        ? scoreRangeRaw
-        : 'all';
-    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
-    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
-    const sortByRaw = typeof req.query.sortBy === 'string' ? req.query.sortBy : 'createdAt';
-    const sortBy =
-      sortByRaw === 'similarityScore' || sortByRaw === 'aiScore' || sortByRaw === 'filename'
-        ? sortByRaw
-        : 'createdAt';
-    const sortDir = req.query.sortDir === 'asc' ? 'asc' : 'desc';
-
-    const data = await listUserDocuments({
-      userId: user.id,
+    const result = await listDocuments(req.user.id, {
       page,
       limit,
       status,
       search,
       scoreRange,
-      dateFrom,
-      dateTo,
+      dateFrom: req.query.dateFrom as string | undefined,
+      dateTo: req.query.dateTo as string | undefined,
       sortBy,
-      sortDir,
+      sortOrder,
     });
-    res.json(data);
+
+    res.json({
+      documents: result.documents.map(toDocumentSummary),
+      total: result.total,
+      page,
+      limit,
+      totalPages: Math.ceil(result.total / limit),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to list documents.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Upload document (and optionally start analysis immediately)
-app.post(
-  '/api/documents/upload',
-  requireAuth,
-  (req, res, next) => {
-    upload.single('file')(req, res, (err: unknown) => {
-      if (err) {
-        const message = err instanceof Error ? err.message : 'File upload failed.';
-        res.status(400).json({ error: message });
-        return;
-      }
-      next();
-    });
-  },
-  async (req: AuthRequest, res: Response) => {
-    try {
-      const user = req.dbUser!;
-      const file = req.file;
-      if (!file) {
-        res.status(400).json({ error: 'Please select a PDF, DOCX, or TXT file to upload.' });
-        return;
-      }
-
-      const extracted = await saveAndExtractDocument({
-        userId: user.id,
-        originalName: file.originalname,
-        mimetype: file.mimetype,
-        buffer: file.buffer,
-      });
-
-      const created = await createPendingDocument({
-        userId: user.id,
-        filename: extracted.safeOriginalName,
-        fileSize: file.size,
-        fileType: extracted.fileType,
-        wordCount: extracted.wordCount,
-        storagePath: extracted.storagePath,
-        extractedText: extracted.extractedText,
-      });
-
-      const autoProcess = req.body?.autoProcess === 'true' || req.body?.autoProcess === true;
-      if (autoProcess) {
-        const reservation = await reserveCreditAndStartProcessing(user.id, created.id);
-        if (reservation.kind === 'insufficient_credits') {
-          res.status(201).json({
-            document: created,
-            processingStarted: false,
-            requiresCredits: true,
-            message: 'Document uploaded. Add report credits to run similarity and AI verification.',
-          });
-          return;
-        }
-        if (reservation.kind === 'started') {
-          await enqueueAnalysisJob({
-            userId: user.id,
-            documentId: created.id,
-            filename: created.filename,
-            fileType: created.fileType,
-            storagePath: created.storagePath,
-            extractedText: extracted.extractedText,
-          });
-          res.status(202).json({
-            document: reservation.document,
-            processingStarted: true,
-            remainingCredits: reservation.remainingCredits,
-          });
-          return;
-        }
-      }
-
-      res.status(201).json({
-        document: created,
-        processingStarted: false,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Upload failed.';
-      res.status(400).json({ error: message });
-    }
-  }
-);
-
-// Trigger verification processing on an existing pending/failed document
-app.post('/api/documents/:id/process', requireAuth, async (req: AuthRequest, res: Response) => {
+// Get document by ID
+app.get('/api/documents/:id', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const documentId = req.params.id;
-    if (!UUID_REGEX.test(documentId)) {
-      res.status(400).json({ error: 'Invalid document identifier.' });
+    const { id } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
       return;
     }
 
-    const reservation = await reserveCreditAndStartProcessing(user.id, documentId);
-    if (reservation.kind === 'not_found') {
-      res.status(404).json({ error: 'Document not found.' });
-      return;
-    }
-    if (reservation.kind === 'already_processing') {
-      res.status(202).json({
-        document: reservation.document,
-        processingStarted: true,
-      });
-      return;
-    }
-    if (reservation.kind === 'insufficient_credits') {
-      res.status(402).json({
-        error: 'Insufficient report credits. Purchase credits via SimulinkPay M-Pesa to run this check.',
-      });
-      return;
-    }
-
-    const doc = reservation.document;
-    await enqueueAnalysisJob({
-      userId: user.id,
-      documentId: doc.id,
-      filename: doc.filename,
-      fileType: doc.fileType,
-      storagePath: doc.storagePath,
-      extractedText: doc.extractedText || '',
-    });
-
-    res.status(202).json({
-      document: doc,
-      processingStarted: true,
-      remainingCredits: reservation.remainingCredits,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to start verification.';
-    res.status(500).json({ error: message });
-  }
-});
-
-// Get single document detail + full report
-app.get('/api/documents/:id', requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const user = req.dbUser!;
-    const documentId = req.params.id;
-    if (!UUID_REGEX.test(documentId)) {
-      res.status(400).json({ error: 'Invalid document identifier.' });
-      return;
-    }
-
-    const doc = await getUserDocumentById(user.id, documentId);
+    const doc = await getDocumentById(id, req.user.id);
     if (!doc) {
       res.status(404).json({ error: 'Document not found.' });
       return;
     }
 
-    res.json({ document: doc });
+    res.json({ document: toDocumentDetail(doc) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to load document.';
+    const message = error instanceof Error ? error.message : 'Failed to get document.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Poll processing status
-app.get('/api/documents/:id/status', requireAuth, async (req: AuthRequest, res: Response) => {
+// Get document status (for polling)
+app.get('/api/documents/:id/status', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const documentId = req.params.id;
-    if (!UUID_REGEX.test(documentId)) {
-      res.status(400).json({ error: 'Invalid document identifier.' });
+    const { id } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
       return;
     }
 
-    const doc = await getUserDocumentById(user.id, documentId);
+    const doc = await getDocumentById(id, req.user.id);
     if (!doc) {
       res.status(404).json({ error: 'Document not found.' });
       return;
@@ -519,152 +193,262 @@ app.get('/api/documents/:id/status', requireAuth, async (req: AuthRequest, res: 
     res.json({
       id: doc.id,
       status: doc.status,
-      similarityScore: doc.similarityScore,
-      aiScore: doc.aiScore,
-      errorMessage: doc.errorMessage,
-      completedAt: doc.completedAt,
+      similarityScore: doc.similarity_score === null ? null : String(doc.similarity_score),
+      aiScore: doc.ai_score === null ? null : String(doc.ai_score),
+      errorMessage: doc.error_message,
+      completedAt: doc.completed_at,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to check document status.';
+    const message = error instanceof Error ? error.message : 'Failed to get document status.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Export PDF report
-app.get('/api/documents/:id/export', requireAuth, async (req: AuthRequest, res: Response) => {
+// Delete document
+app.delete('/api/documents/:id', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const documentId = req.params.id;
-    if (!UUID_REGEX.test(documentId)) {
-      res.status(400).json({ error: 'Invalid document identifier.' });
+    const { id } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
       return;
     }
 
-    const doc = await getUserDocumentById(user.id, documentId);
+    const doc = await getDocumentById(id, req.user.id);
     if (!doc) {
       res.status(404).json({ error: 'Document not found.' });
       return;
     }
-    if (doc.status !== 'completed') {
-      res.status(400).json({ error: 'PDF export is only available once verification is complete.' });
-      return;
-    }
 
-    const pdfBuffer = await generateReportPdfBuffer(doc);
-    const baseName = path.parse(doc.filename).name.replace(/[^\w\-]+/g, '_');
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${baseName}_ObiReport.pdf"`);
-    res.send(pdfBuffer);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to generate PDF report.';
-    res.status(500).json({ error: message });
-  }
-});
-
-// Delete document
-app.delete('/api/documents/:id', requireAuth, async (req: AuthRequest, res: Response) => {
-  try {
-    const user = req.dbUser!;
-    const documentId = req.params.id;
-    if (!UUID_REGEX.test(documentId)) {
-      res.status(400).json({ error: 'Invalid document identifier.' });
-      return;
-    }
-
-    const deleted = await deleteUserDocument(user.id, documentId);
+    const deleted = await deleteDocument(id, req.user.id);
     if (!deleted) {
-      res.status(404).json({ error: 'Document not found.' });
+      res.status(409).json({ error: 'Document is processing or its credit reservation is active.' });
       return;
     }
 
-    await deleteStoredFile(user.id, deleted.storagePath);
-    res.json({ deletedId: deleted.id });
+    await deleteStoredFile(req.user.id, doc.storage_path);
+
+    res.json({ deletedId: id });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to delete document.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Payment packages & gateway availability
-app.get('/api/payments/packages', requireAuth, (_req: AuthRequest, res: Response) => {
-  res.json({
-    packages: CREDIT_PACKAGES,
-    simulinkpayConfigured: isSimulinkPayConfigured(),
-  });
-});
-
-// Payment balance
-app.get('/api/payments/balance', requireAuth, async (req: AuthRequest, res: Response) => {
+// Export document as PDF
+app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    res.json({
-      credits: user.credits,
-      currency: 'KES',
+    const { id } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+
+    const doc = await getDocumentById(id, req.user.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+
+    if (doc.status !== 'completed') {
+      res.status(400).json({ error: 'Document is not ready for export.' });
+      return;
+    }
+
+    const pdfBuffer = await generateReportPdfBuffer({
+      filename: doc.filename,
+      similarityScore: doc.similarity_score || 0,
+      aiScore: doc.ai_score || 0,
+      reportSummary: doc.report_summary || '',
+      reportDetails: doc.report_details as Record<string, unknown> || {},
+      engine: doc.engine || 'forensic_ai',
+      turnitinReportUrl: doc.turnitin_report_url || undefined,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="obireport-${doc.filename.replace(/\.[^/.]+$/, '')}.pdf"`);
+    res.send(pdfBuffer);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to export PDF.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+// Upload document
+app.post('/api/documents/upload', requireAuth, upload.single('file'), authenticated(async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'No file uploaded.' });
+      return;
+    }
+
+    const autoProcess = req.query.autoProcess === 'true';
+    const extracted = await saveAndExtractDocument({
+      userId: req.user.id,
+      originalName: req.file.originalname,
+      mimetype: req.file.mimetype,
+      buffer: req.file.buffer,
+    });
+
+    const created = await createDocument({
+      user_id: req.user.id,
+      filename: extracted.safeOriginalName,
+      file_size: req.file.size,
+      word_count: extracted.wordCount,
+      file_type: extracted.fileType,
+      storage_path: extracted.storagePath,
+      extracted_text: extracted.extractedText,
+    });
+
+    if (autoProcess) {
+      const reservation = await reserveCreditAndStartProcessing(req.user.id, created.id);
+      if (reservation.kind === 'insufficient_credits') {
+        res.status(201).json({
+          document: toDocumentDetail(created),
+          processingStarted: false,
+          requiresCredits: true,
+          message: 'Document saved. Purchase credits to start verification.',
+        });
+        return;
+      }
+      if (reservation.kind !== 'started' || !reservation.document) {
+        res.status(reservation.kind === 'not_found' ? 404 : 409).json({
+          error: reservation.kind === 'not_found' ? 'Document not found.' : 'Document cannot be processed.',
+        });
+        return;
+      }
+
+      res.status(202).json({
+        document: toDocumentDetail(reservation.document),
+        processingStarted: true,
+        message: 'Document uploaded and queued for processing.',
+      });
+      return;
+    }
+
+    res.status(201).json({
+      document: toDocumentDetail(created),
+      processingStarted: false,
+      message: 'Document uploaded. Call /api/documents/:id/process to start verification.',
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch credit balance.';
+    const message = error instanceof Error ? error.message : 'Upload failed.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Payment history
-app.get('/api/payments/history', requireAuth, async (req: AuthRequest, res: Response) => {
+// Process document (trigger verification)
+app.post('/api/documents/:id/process', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const history = await listUserPayments(user.id);
-    res.json({ payments: history });
+    const { id } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+
+    const doc = await getDocumentById(id, req.user.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+
+    if (doc.status !== 'pending' && doc.status !== 'failed') {
+      res.status(409).json({ error: 'Document is already processing or completed.' });
+      return;
+    }
+
+    const reservation = await reserveCreditAndStartProcessing(req.user.id, id);
+    if (reservation.kind === 'insufficient_credits') {
+      res.status(402).json({ error: 'Insufficient credits.' });
+      return;
+    }
+    if (reservation.kind !== 'started' || !reservation.document) {
+      res.status(reservation.kind === 'not_found' ? 404 : 409).json({
+        error: reservation.kind === 'not_found' ? 'Document not found.' : 'Document cannot be processed.',
+      });
+      return;
+    }
+
+    res.status(202).json({
+      document: toDocumentDetail(reservation.document),
+      processingStarted: true,
+      message: 'Document queued for processing.',
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch payment history.';
+    const message = error instanceof Error ? error.message : 'Failed to start processing.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// Initiate SimulinkPay M-Pesa STK Push
-app.post('/api/payments/initiate', requireAuth, async (req: AuthRequest, res: Response) => {
+// Dashboard stats
+app.get('/api/dashboard/stats', requireAuth, authenticated(async (req, res) => {
   try {
-    const user = req.dbUser!;
-    const { packageId, phoneNumber, documentId } = req.body as {
-      packageId?: string;
-      phoneNumber?: string;
-      documentId?: string;
-    };
+    const stats = await getUserDashboardStats(req.user.id);
+    res.json(stats);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to get stats.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+// Payments
+app.get('/api/payments/history', requireAuth, authenticated(async (req, res) => {
+  try {
+    const payments = await listPayments(req.user.id);
+    res.json({ payments: payments.map(toPaymentRecord) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to get payment history.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+app.get('/api/payments/balance', requireAuth, authenticated(async (req, res) => {
+  try {
+    const credits = await getUserCredits(req.user.id);
+    res.json({ credits });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to get balance.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) => {
+  try {
+    const { packageId, phoneNumber } = req.body as { packageId?: string; phoneNumber?: string };
+
+    if (!packageId || !phoneNumber) {
+      res.status(400).json({ error: 'Package ID and phone number are required.' });
+      return;
+    }
 
     const pkg = CREDIT_PACKAGES.find((p) => p.id === packageId);
     if (!pkg) {
-      res.status(400).json({ error: 'Please select a valid credit package.' });
+      res.status(400).json({ error: 'Invalid package.' });
       return;
     }
 
-    const normalizedPhone = normalizeKenyanPhone(phoneNumber || '');
+    const normalizedPhone = normalizeKenyanPhone(phoneNumber);
     if (!normalizedPhone) {
-      res.status(400).json({
-        error: 'Enter a valid M-Pesa phone number (e.g., 0712345678 or 254712345678).',
-      });
+      res.status(400).json({ error: 'Invalid Kenyan phone number format.' });
       return;
     }
 
-    if (!isSimulinkPayConfigured()) {
-      res.status(503).json({
-        error:
-          'SimulinkPay live gateway credentials (SIMULINKPAY_API_URL, SIMULINKPAY_API_KEY) are not configured in server secrets.',
-      });
-      return;
-    }
+    const reference = `OBI-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
 
-    const validDocId = documentId && UUID_REGEX.test(documentId) ? documentId : null;
-    const reference = `OBI-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-
-    const paymentRecord = await createPaymentRecord({
-      userId: user.id,
-      documentId: validDocId,
-      amountCents: pkg.amountKes * 100, // Convert KES to cents
-      creditsPurchased: pkg.credits,
+    const paymentRecord = await createPayment({
+      user_id: req.user.id,
+      amount_cents: pkg.amountKes * 100,
+      credits_purchased: pkg.credits,
       currency: 'KES',
-      phoneNumber: normalizedPhone,
+      phone_number: normalizedPhone,
       reference,
       description: `${pkg.name} (${pkg.credits} ObiReport credits)`,
+      status: 'pending',
     });
+
+    if (!paymentRecord) {
+      res.status(500).json({ error: 'Failed to create payment record.' });
+      return;
+    }
 
     try {
       const stk = await initiateStkPush({
@@ -675,15 +459,19 @@ app.post('/api/payments/initiate', requireAuth, async (req: AuthRequest, res: Re
         feeBearer: 'merchant',
       });
 
-      const updated = await attachGatewayTransaction(paymentRecord.id, String(stk.paymentId), stk.rawResponse as unknown as Record<string, unknown>);
+      const updatedPayment = await attachGatewayTransaction(paymentRecord.id, String(stk.paymentId), stk.rawResponse);
+      if (!updatedPayment) {
+        throw new Error('Payment was initiated but its gateway transaction could not be recorded.');
+      }
+
       res.status(201).json({
-        payment: updated ?? paymentRecord,
+        payment: toPaymentRecord(updatedPayment),
         message: `M-Pesa STK push sent to +${normalizedPhone}. Confirm on your handset to receive ${pkg.credits} credits.`,
       });
     } catch (gatewayError) {
-      const msg =
-        gatewayError instanceof Error ? gatewayError.message : 'SimulinkPay STK Push failed.';
-      await markPaymentFailed(paymentRecord.id, { error: msg });
+      const msg = gatewayError instanceof Error ? gatewayError.message : 'SimulinkPay STK Push failed.';
+      await updatePayment(paymentRecord.id, { status: 'failed', metadata: { error: msg } });
+
       if (gatewayError instanceof SimulinkPayError) {
         if (gatewayError.statusCode === 402) {
           res.status(402).json({ error: msg });
@@ -704,11 +492,15 @@ app.post('/api/payments/initiate', requireAuth, async (req: AuthRequest, res: Re
     const message = error instanceof Error ? error.message : 'Failed to initiate payment.';
     res.status(500).json({ error: message });
   }
-});
+}));
 
-// SimulinkPay webhook callback
 app.post('/api/payments/callback', async (req: Request, res: Response) => {
   try {
+    if (!isSimulinkPayConfigured()) {
+      res.status(503).json({ error: 'Payment gateway webhook is not configured.' });
+      return;
+    }
+
     const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
     const signature = req.header('x-simulinkpay-signature') || req.header('x-signature');
 
@@ -726,15 +518,34 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
     }
 
     const payment = webhookEvent.payment;
-    const status = webhookEvent.type === 'payment.succeeded' ? 'completed' : 'failed';
+    const status = webhookEvent.type === 'payment.succeeded'
+      ? 'completed'
+      : webhookEvent.type === 'payment.failed'
+        ? 'failed'
+        : 'pending';
 
-    const ref = payment.reference || String(payment.id);
-    const txId = payment.receipt_number ?? undefined;
+    const storedPayment =
+      (payment.reference ? await getPaymentByReference(payment.reference) : null) ||
+      (await getPaymentByGatewayId(String(payment.id)));
+
+    if (!storedPayment) {
+      res.status(404).json({ error: 'Referenced payment not found.' });
+      return;
+    }
+
+    if (
+      payment.currency !== storedPayment.currency ||
+      Math.round(payment.amount * 100) !== storedPayment.amount_cents
+    ) {
+      res.status(400).json({ error: 'Webhook amount or currency does not match the payment.' });
+      return;
+    }
 
     const result = await reconcilePaymentWebhook({
-      referenceOrExternalId: ref,
+      referenceOrExternalId: storedPayment.reference,
       status,
-      transactionId: txId,
+      transactionId: String(payment.id),
+      gatewayReference: payment.receipt_number ?? undefined,
       metadata: { webhookEvent },
     });
 
@@ -743,18 +554,23 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
       return;
     }
 
-    // Send payment receipt email on successful payment
     if (status === 'completed' && result.payment && !result.alreadyProcessed) {
       try {
-        const userRecord = await adminAuth.getUser(String(result.payment.userId));
-        if (userRecord.email) {
+        const { supabaseAdmin } = await import('./src/lib/supabase.ts');
+        const { data: user } = await supabaseAdmin
+          .from('users')
+          .select('email, full_name')
+          .eq('id', result.payment?.user_id)
+          .single();
+
+        if (user?.email) {
           await sendPaymentReceiptEmail(
-            userRecord.email,
-            userRecord.displayName ?? null,
+            user.email,
+            user.full_name ?? null,
             result.payment.description || 'Credit Purchase',
-            result.payment.creditsPurchased,
-            result.payment.amountCents / 100,
-            result.payment.simulinkpayReference || result.payment.id
+            result.payment.credits_purchased,
+            result.payment.amount_cents / 100,
+            result.payment.simulinkpay_reference || result.payment.reference
           );
         }
       } catch (emailError) {
@@ -764,28 +580,64 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
 
     res.json({ received: true, status: result.payment?.status });
   } catch (error) {
-    console.error('Webhook error:', error);
-    res.status(500).json({ error: 'Webhook processing failed.' });
+    const message = error instanceof Error ? error.message : 'Webhook processing failed.';
+    res.status(500).json({ error: message });
   }
 });
 
+// User profile
+app.patch('/api/user/profile', requireAuth, authenticated(async (req, res) => {
+  try {
+    const { fullName } = req.body as { fullName?: string };
+
+    if (fullName && (typeof fullName !== 'string' || fullName.trim().length < 2 || fullName.trim().length > 100)) {
+      res.status(400).json({ error: 'Display name must be between 2 and 100 characters.' });
+      return;
+    }
+
+    const updated = await updateUserDisplayName(req.user.id, fullName?.trim() || '');
+    if (!updated) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    res.json({ user: toUserProfile(updated) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to update profile.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+// Admin: process pending documents (for cron)
+app.post('/api/admin/process-pending', async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.header('authorization');
+    const cronSecret = process.env.CRON_SECRET?.trim();
+
+    if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const processed = await processPendingDocuments();
+    res.json({ processed });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to process pending documents.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// Serve frontend
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
-    try {
-      console.log('Starting Vite dev server...');
-      const { createServer: createViteServer } = await import('vite');
-      const vite = await createViteServer({
-        server: { middlewareMode: true },
-        appType: 'spa',
-      });
-      console.log('Vite dev server created successfully');
-      app.use(vite.middlewares);
-    } catch (err) {
-      console.error('Failed to create Vite dev server:', err);
-      process.exit(1);
-    }
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distPath)) {
@@ -796,37 +648,24 @@ async function startServer() {
     }
   }
 
-  // Start queue worker if Redis is configured
-  if (process.env.REDIS_URL) {
-    try {
-      await startQueueWorker();
-      console.log('Document processing queue worker started');
-    } catch (err) {
-      console.error('Failed to start queue worker:', err);
-    }
-  } else {
-    console.warn('REDIS_URL not configured - queue worker not started');
-  }
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`ObiReport server listening on http://0.0.0.0:${PORT}`);
+  });
 
-  let server: ReturnType<typeof app.listen>;
-  try {
-    server = app.listen(PORT, '0.0.0.0', () => {
-      console.log(`ObiReport server listening on http://0.0.0.0:${PORT}`);
-      console.log('Server address:', server.address());
+  const stopWorker = startDocumentWorker();
+  const shutdown = () => {
+    stopWorker();
+    console.log('Stopping ObiReport server.');
+    httpServer.close((error) => {
+      if (error) {
+        console.error('Error while closing the HTTP server:', error);
+        process.exitCode = 1;
+      }
     });
-  } catch (err) {
-    console.error('Failed to start server:', err);
-    process.exit(1);
-  }
+  };
 
-  server.on('error', (err) => {
-    console.error('Server error:', err);
-  });
-
-  server.on('listening', () => {
-    console.log('Server listening event fired');
-    console.log('Server address after listening:', server.address());
-  });
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 void startServer();

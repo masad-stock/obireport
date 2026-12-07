@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import type { ReportDetails } from '../db/schema.ts';
+import type { ReportDetails } from '../types';
 import { getStoredFileBuffer } from './extraction.ts';
 
 export interface AnalysisOutput {
@@ -32,7 +32,7 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 async function runTurnitinIntegration(params: {
-  userId: number;
+  userId: string;
   filename: string;
   storagePath: string;
   fileType: string;
@@ -160,7 +160,7 @@ async function runTurnitinIntegration(params: {
 }
 
 async function runGeminiForensicAnalysis(params: {
-  userId: number;
+  userId: string;
   filename: string;
   fileType: string;
   storagePath: string;
@@ -316,7 +316,7 @@ Ground every flagged passage directly in verbatim excerpts from the submitted do
       overallVerdict: parsed.overallVerdict,
       aiSignalsSummary: parsed.aiSignalsSummary,
       similaritySignalsSummary: parsed.similaritySignalsSummary,
-      sectionBreakdown: (parsed.sectionBreakdown || []).slice(0, 8).map((sec) => ({
+      sectionBreakdown: (parsed.sectionBreakdown || []).slice(0, 8).map((sec: { section: string; similarityPercent: number; aiPercent: number; notes: string }) => ({
         section: sec.section,
         similarityPercent: clampScore(sec.similarityPercent),
         aiPercent: clampScore(sec.aiPercent),
@@ -338,7 +338,7 @@ Ground every flagged passage directly in verbatim excerpts from the submitted do
 }
 
 export async function analyzeDocumentContent(params: {
-  userId: number;
+  userId: string;
   filename: string;
   fileType: string;
   storagePath: string;

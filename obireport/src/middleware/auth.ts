@@ -1,26 +1,34 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
-import { getOrCreateUser } from '../db/users.ts';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import type { UserRecord } from '../db/types.ts';
+import { supabaseAdmin, syncAuthUserProfile } from '../lib/supabase.ts';
 
-export interface DbUserRecord {
-  id: number;
-  uid: string;
-  email: string;
-  fullName: string | null;
-  avatarUrl: string | null;
-  credits: number;
-  createdAt: Date;
-  updatedAt: Date;
-}
+export type SupabaseUser = UserRecord;
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
-  dbUser?: DbUserRecord;
+  user?: SupabaseUser;
+}
+
+export interface AuthenticatedRequest extends Request {
+  user: SupabaseUser;
+}
+
+export function authenticated(
+  handler: (req: AuthenticatedRequest, res: Response) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const user = (req as AuthRequest).user;
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const authenticatedRequest = Object.assign(req, { user }) as AuthenticatedRequest;
+    Promise.resolve(handler(authenticatedRequest, res)).catch(next);
+  };
 }
 
 export const requireAuth = async (
-  req: AuthRequest,
+  req: Request,
   res: Response,
   next: NextFunction
 ) => {
@@ -37,20 +45,17 @@ export const requireAuth = async (
   }
 
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
+    const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
 
-    const dbUser = await getOrCreateUser({
-      uid: decodedToken.uid,
-      email: decodedToken.email || `${decodedToken.uid}@users.obireport.app`,
-      fullName: typeof decodedToken.name === 'string' ? decodedToken.name : null,
-      avatarUrl: typeof decodedToken.picture === 'string' ? decodedToken.picture : null,
-    });
+    if (error || !user) {
+      res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
+      return;
+    }
 
-    req.dbUser = dbUser;
+    (req as AuthRequest).user = await syncAuthUserProfile(user);
     next();
   } catch (error) {
     console.error('Auth verification failed:', error);
-    res.status(401).json({ error: 'Unauthorized: Invalid or expired session token.' });
+    res.status(503).json({ error: 'Authentication service is temporarily unavailable.' });
   }
 };

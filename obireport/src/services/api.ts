@@ -1,4 +1,4 @@
-import { auth } from '../lib/firebase';
+import { supabase } from '../lib/supabaseClient';
 import type {
   CreditPackage,
   DashboardStats,
@@ -11,13 +11,12 @@ import type {
 } from '../types';
 
 async function getBearerHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) {
     throw new Error('Authentication required. Please sign in.');
   }
-  const token = await user.getIdToken();
   return {
-    Authorization: `Bearer ${token}`,
+    Authorization: `Bearer ${session.access_token}`,
   };
 }
 
@@ -47,7 +46,7 @@ export async function fetchAuthMe(): Promise<{
 }
 
 export async function updateProfileName(fullName: string): Promise<{ user: UserProfile }> {
-  return requestJson('/api/auth/me', {
+  return requestJson('/api/user/profile', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fullName }),
@@ -101,7 +100,8 @@ export async function uploadDocumentWithProgress(params: {
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/documents/upload', true);
+    const uploadUrl = `/api/documents/upload?autoProcess=${params.autoProcess}`;
+    xhr.open('POST', uploadUrl, true);
     xhr.setRequestHeader('Authorization', authHeaders.Authorization);
 
     xhr.upload.onprogress = (event) => {
@@ -199,11 +199,15 @@ export async function fetchPaymentPackages(): Promise<{
   packages: CreditPackage[];
   simulinkpayConfigured: boolean;
 }> {
-  return requestJson('/api/payments/packages');
+  return requestJson('/api/config');
 }
 
 export async function fetchPaymentHistory(): Promise<{ payments: PaymentRecord[] }> {
   return requestJson('/api/payments/history');
+}
+
+export async function fetchCreditBalance(): Promise<{ credits: number }> {
+  return requestJson('/api/payments/balance');
 }
 
 export async function initiateStkPayment(payload: {

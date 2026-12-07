@@ -103,6 +103,7 @@ export interface SimulinkPayPaymentResponse {
   receipt_number: string | null;
   created_at: string;
   completed_at: string | null;
+  [key: string]: unknown;
 }
 
 export interface StkPushResult {

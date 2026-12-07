@@ -6,13 +6,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import { supabase, onAuthStateChange, signInWithGoogle, signOut as supabaseSignOut, type User } from '../lib/supabaseClient';
 import { fetchAuthMe } from '../services/api';
 import type { DashboardStats, IntegrationsStatus, UserProfile } from '../types';
 
 interface AuthContextValue {
-  firebaseUser: User | null;
+  user: User | null;
   profile: UserProfile | null;
   stats: DashboardStats;
   integrations: IntegrationsStatus;
@@ -39,7 +38,7 @@ const DEFAULT_INTEGRATIONS: IntegrationsStatus = {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [stats, setStats] = useState<DashboardStats>(DEFAULT_STATS);
   const [integrations, setIntegrations] = useState<IntegrationsStatus>(DEFAULT_INTEGRATIONS);
@@ -47,8 +46,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const syncProfile = useCallback(async (user: User | null) => {
-    if (!user) {
+  const syncProfile = useCallback(async (currentUser: User | null) => {
+    if (!currentUser) {
       setProfile(null);
       setStats(DEFAULT_STATS);
       setIntegrations(DEFAULT_INTEGRATIONS);
@@ -68,10 +67,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        await syncProfile(user);
+    const subscription = onAuthStateChange(async (currentUser) => {
+      setUser(currentUser);
+      if (currentUser) {
+        await syncProfile(currentUser);
       } else {
         setProfile(null);
         setStats(DEFAULT_STATS);
@@ -79,49 +78,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => subscription.unsubscribe();
   }, [syncProfile]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const handleSignInWithGoogle = useCallback(async () => {
     setSigningIn(true);
     setAuthError(null);
     try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      await syncProfile(cred.user);
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code !== 'auth/popup-closed-by-user') {
-        const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-        setAuthError(msg);
+      const { error } = await signInWithGoogle();
+      if (error) {
+        setAuthError(error);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setAuthError(msg);
     } finally {
       setSigningIn(false);
     }
   }, [syncProfile]);
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    await supabaseSignOut();
     setProfile(null);
     setStats(DEFAULT_STATS);
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (auth.currentUser) {
-      await syncProfile(auth.currentUser);
+    if (user) {
+      await syncProfile(user);
     }
-  }, [syncProfile]);
+  }, [user, syncProfile]);
 
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
+        user,
         profile,
         stats,
         integrations,
         loading,
         signingIn,
         authError,
-        signInWithGoogle,
+        signInWithGoogle: handleSignInWithGoogle,
         logout,
         refreshProfile,
       }}

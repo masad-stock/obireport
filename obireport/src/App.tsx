@@ -5,11 +5,12 @@ import { ToastContainer } from './components/ui/ToastContainer';
 import { DashboardShell } from './components/workspace/DashboardShell';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
-import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/auth/AuthPages';
+import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from './pages/auth/AuthPages';
+import { AuthCallback } from './pages/AuthCallback';
 import type { ToastItem } from './types';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { firebaseUser, loading } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) {
     return (
@@ -22,11 +23,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return firebaseUser ? <>{children}</> : <Navigate to="/login" replace />;
+  return user ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
 function PublicRoute({ children }: { children: React.ReactNode }) {
-  const { firebaseUser, loading } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) {
     return (
@@ -39,7 +40,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return firebaseUser ? <Navigate to="/dashboard" replace /> : <>{children}</>;
+  return user ? <Navigate to="/dashboard" replace /> : <>{children}</>;
 }
 
 function AppContent() {
@@ -65,7 +66,7 @@ function AppContent() {
         <Route path="/register" element={<PublicRoute><RegisterPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
         <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
         <Route path="/reset-password" element={<PublicRoute><ResetPasswordPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
-        <Route path="/verify-email" element={<PublicRoute><VerifyEmailPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route
           path="/dashboard/*"
           element={

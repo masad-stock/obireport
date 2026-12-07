@@ -70,7 +70,7 @@ export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShel
         sortBy,
         sortDir,
       });
-      setDocuments(res.items);
+      setDocuments(res.documents);
       setTotalPages(res.totalPages);
       setTotal(res.total);
     } catch (err) {
