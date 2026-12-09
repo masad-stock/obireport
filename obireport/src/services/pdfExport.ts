@@ -50,7 +50,7 @@ export async function generateReportPdfBuffer(data: ReportPdfData): Promise<Buff
 
     // Engine
     doc.fontSize(12).font('Helvetica-Bold').text('Analysis Engine: ');
-    doc.font('Helvetica').text(data.engine === 'turnitin_api' ? 'Dablues Reports API' : 'ObiReport Forensic AI');
+    doc.font('Helvetica').text('ObiReport');
     doc.moveDown();
 
     // Summary
@@ -118,7 +118,7 @@ export async function generateReportPdfBuffer(data: ReportPdfData): Promise<Buff
     // Turnitin link (only allow verified HTTPS URLs)
     if (isSafeHttpsUrl(data.turnitinReportUrl)) {
       doc.moveDown();
-      doc.fontSize(12).font('Helvetica-Bold').text('Full Turnitin Report:');
+      doc.fontSize(12).font('Helvetica-Bold').text('Full Report:');
       doc.fontSize(10).font('Helvetica').fillColor('blue').text(data.turnitinReportUrl!, { link: data.turnitinReportUrl! });
       doc.fillColor('black');
     }

@@ -336,12 +336,13 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
       return;
     }
 
+    const report = toDocumentDetail(doc);
     const pdfBuffer = await generateReportPdfBuffer({
       filename: doc.filename,
       similarityScore: Number(doc.similarity_score ?? 0),
       aiScore: doc.ai_score === null ? null : Number(doc.ai_score),
-      reportSummary: doc.report_summary || '',
-      reportDetails: (doc.report_details as Record<string, unknown>) || {},
+      reportSummary: report.reportSummary || '',
+      reportDetails: (report.reportDetails as Record<string, unknown>) || {},
       engine: doc.engine || 'turnitin_api',
       turnitinReportUrl: doc.turnitin_report_url || undefined,
     });
@@ -364,7 +365,7 @@ app.get('/api/documents/:id/dablues-reports/:type', requireAuth, authenticated(a
       return;
     }
     if (type !== 'similarity' && type !== 'ai') {
-      res.status(400).json({ error: 'Invalid Dablues report type.' });
+      res.status(400).json({ error: 'Invalid report type.' });
       return;
     }
 
@@ -374,18 +375,18 @@ app.get('/api/documents/:id/dablues-reports/:type', requireAuth, authenticated(a
       return;
     }
     if (doc.status !== 'completed' || !doc.turnitin_submission_id) {
-      res.status(409).json({ error: 'Dablues reports are not available for this document.' });
+      res.status(409).json({ error: 'Reports are not available for this document.' });
       return;
     }
 
     const report = await new DabluesReportsClient().getReport(doc.turnitin_submission_id, type);
     const filename = sanitizeContentDispositionFilename(doc.filename);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}_Dablues_${type}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}_ObiReport_${type}_Report.pdf"`);
     res.setHeader('Cache-Control', 'private, no-store');
     res.send(report);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to download the Dablues report.';
+    const message = error instanceof Error ? error.message : 'Failed to download the report.';
     res.status(500).json({ error: message });
   }
 }));
@@ -399,7 +400,7 @@ app.post('/api/documents/upload', requireAuth, upload.single('file'), authentica
       return;
     }
     if (!['.pdf', '.docx'].includes(path.extname(req.file.originalname).toLowerCase())) {
-      res.status(400).json({ error: 'Dablues Reports supports PDF and DOCX uploads only.' });
+      res.status(400).json({ error: 'ObiReport verification supports PDF and DOCX documents only.' });
       return;
     }
 

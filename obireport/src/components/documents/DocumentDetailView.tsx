@@ -109,11 +109,11 @@ export function DocumentDetailView({
     setExportingDabluesReport(type);
     try {
       await exportDabluesReport(doc.id, doc.filename, type);
-      onNotify({ type: 'success', title: 'Dablues report downloaded' });
+      onNotify({ type: 'success', title: 'Report downloaded' });
     } catch (err) {
       onNotify({
         type: 'error',
-        title: 'Dablues report download failed',
+        title: 'Report download failed',
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -238,7 +238,7 @@ export function DocumentDetailView({
                 className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <Download className="w-4 h-4" />
-                <span>{exportingDabluesReport === 'similarity' ? 'Downloading...' : 'Dablues Similarity PDF'}</span>
+                <span>{exportingDabluesReport === 'similarity' ? 'Downloading...' : 'ObiReport Similarity Report'}</span>
               </button>
               <button
                 type="button"
@@ -247,7 +247,7 @@ export function DocumentDetailView({
                 className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <Download className="w-4 h-4" />
-                <span>{exportingDabluesReport === 'ai' ? 'Downloading...' : 'Dablues AI PDF'}</span>
+                <span>{exportingDabluesReport === 'ai' ? 'Downloading...' : 'ObiReport AI Report'}</span>
               </button>
             </>
           )}
@@ -260,7 +260,7 @@ export function DocumentDetailView({
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-4 h-4" />
-              <span>Turnitin Viewer</span>
+              <span>Open Full Report</span>
             </a>
           )}
 

@@ -222,7 +222,7 @@ export async function exportDabluesReport(
 
   if (!response.ok) {
     const errData = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || `Failed to download the Dablues ${type} report.`);
+    throw new Error(errData.error || `Failed to download the ObiReport ${type} report.`);
   }
 
   const blob = await response.blob();
@@ -230,7 +230,7 @@ export async function exportDabluesReport(
   const anchor = document.createElement('a');
   const cleanName = filename.replace(/\.[^.]+$/, '').replace(/[^\w\-]+/g, '_');
   anchor.href = objectUrl;
-  anchor.download = `${cleanName}_Dablues_${type}.pdf`;
+  anchor.download = `${cleanName}_ObiReport_${type}_Report.pdf`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

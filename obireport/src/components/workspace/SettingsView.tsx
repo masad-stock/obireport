@@ -224,7 +224,7 @@ export function SettingsView({
                   : 'text-amber-700 dark:text-amber-400'
               }`}
             >
-              {integrations.dabluesReportsConfigured ? 'Dablues Reports Connected' : 'Dablues Reports Not Configured'}
+              {integrations.dabluesReportsConfigured ? 'ObiReport Verification Available' : 'ObiReport Verification Unavailable'}
             </dd>
           </div>
           <div className="py-3 flex items-center justify-between gap-4">

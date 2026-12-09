@@ -38,7 +38,7 @@ export function UploadDropzone({
   const validateAndSelect = (file: File | undefined) => {
     if (!file) return;
     if (!dabluesReportsEnabled) {
-      onError('Dablues Reports is not configured. Verification submissions are unavailable.');
+      onError('ObiReport verification is not configured. Submissions are unavailable.');
       return;
     }
     const lower = file.name.toLowerCase();
@@ -104,7 +104,7 @@ export function UploadDropzone({
           </p>
           {!dabluesReportsEnabled && (
             <p className="mt-1 text-sm text-amber-700 dark:text-amber-400" role="status">
-              Dablues Reports is not configured. Verification submissions are unavailable.
+              ObiReport verification is not configured. Submissions are unavailable.
             </p>
           )}
         </div>

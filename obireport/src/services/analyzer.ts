@@ -23,10 +23,10 @@ export async function analyzeDocumentContent(params: {
   storagePath: string;
 }): Promise<AnalysisOutput> {
   if (!isDabluesReportsConfigured()) {
-    throw new Error('DABLUES_REPORTS_API_KEY is not configured in the server environment.');
+    throw new Error('ObiReport verification is not configured on the server.');
   }
   if (params.fileType !== 'pdf' && params.fileType !== 'docx') {
-    throw new Error('Dablues Reports supports PDF and DOCX uploads only.');
+    throw new Error('ObiReport verification supports PDF and DOCX documents only.');
   }
 
   const fileBuffer = await getStoredFileBuffer(params.storagePath);
@@ -40,8 +40,8 @@ export async function analyzeDocumentContent(params: {
   const { similarityScore, aiScore, submission } = result;
   const aiSummary =
     aiScore === null
-      ? 'Dablues Reports did not provide an AI writing indicator for this document.'
-      : `Dablues Reports AI detection reported ${aiScore.toFixed(1)}%.`;
+      ? 'ObiReport could not provide an AI writing indicator for this document.'
+      : `ObiReport reported an AI writing indicator of ${aiScore.toFixed(1)}%.`;
   const verdict =
     aiScore === null
       ? similarityScore < 35
@@ -60,13 +60,13 @@ export async function analyzeDocumentContent(params: {
     turnitinSubmissionId: submission.id,
     reportSummary:
       aiScore === null
-        ? `Dablues Reports verification completed for reference ${submission.reference} with ${similarityScore.toFixed(1)}% similarity. ${aiSummary}`
-        : `Dablues Reports verification completed for reference ${submission.reference} with ${similarityScore.toFixed(1)}% similarity and ${aiScore.toFixed(1)}% AI writing indicator.`,
+        ? `ObiReport verification completed with ${similarityScore.toFixed(1)}% similarity. ${aiSummary}`
+        : `ObiReport verification completed with ${similarityScore.toFixed(1)}% similarity and ${aiScore.toFixed(1)}% AI writing indicator.`,
     reportDetails: {
-      engineLabel: 'Dablues Reports API',
+      engineLabel: 'ObiReport',
       overallVerdict: verdict,
       aiSignalsSummary: aiSummary,
-      similaritySignalsSummary: `Dablues Reports detected ${similarityScore.toFixed(1)}% similarity.`,
+      similaritySignalsSummary: `ObiReport found ${similarityScore.toFixed(1)}% similarity.`,
       clientReference: submission.reference,
       sectionBreakdown: [],
       flaggedPassages: [],

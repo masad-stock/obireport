@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/services/extraction.test.ts src/services/simulinkpay.test.ts src/services/pdfExport.test.ts src/services/dabluesReports.test.ts src/utils/security.test.ts"
+    "test": "tsx --test src/db/mappers.test.ts src/services/extraction.test.ts src/services/simulinkpay.test.ts src/services/pdfExport.test.ts src/services/dabluesReports.test.ts src/utils/security.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.109.0",

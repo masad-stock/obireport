@@ -7,6 +7,10 @@ import type {
 } from '../types/index.ts';
 import type { DocumentRecord, PaymentRecord, UserRecord } from './types.ts';
 
+function brandReportText(value: string): string {
+  return value.replace(/\bDablues Reports\b/gi, 'ObiReport');
+}
+
 export function toUserProfile(user: UserRecord): UserProfile {
   return {
     id: user.id,
@@ -31,7 +35,7 @@ export function toDocumentSummary(document: DocumentRecord): DocumentSummary {
     engine: document.engine || '',
     similarityScore: document.similarity_score === null ? null : String(document.similarity_score),
     aiScore: document.ai_score === null ? null : String(document.ai_score),
-    reportSummary: document.report_summary,
+    reportSummary: document.report_summary ? brandReportText(document.report_summary) : null,
     errorMessage: document.error_message,
     createdAt: document.created_at,
     completedAt: document.completed_at,
@@ -39,10 +43,18 @@ export function toDocumentSummary(document: DocumentRecord): DocumentSummary {
 }
 
 export function toDocumentDetail(document: DocumentRecord): DocumentDetail {
+  const reportDetails = document.report_details as ReportDetails | null;
   return {
     ...toDocumentSummary(document),
     extractedText: document.extracted_text,
-    reportDetails: document.report_details as ReportDetails | null,
+    reportDetails: reportDetails
+      ? {
+          ...reportDetails,
+          engineLabel: brandReportText(reportDetails.engineLabel),
+          aiSignalsSummary: brandReportText(reportDetails.aiSignalsSummary),
+          similaritySignalsSummary: brandReportText(reportDetails.similaritySignalsSummary),
+        }
+      : null,
     turnitinSubmissionId: document.turnitin_submission_id,
     turnitinReportUrl: document.turnitin_report_url,
   };
