@@ -19,11 +19,10 @@ export async function processDocumentJob(document: {
 }): Promise<boolean> {
   try {
     const result = await analyzeDocumentContent({
-      userId: document.user_id,
+      reference: document.id,
       filename: document.filename,
       fileType: document.file_type,
       storagePath: document.storage_path,
-      extractedText: document.extracted_text || '',
     });
 
     await markDocumentCompleted(document.id, document.user_id, {

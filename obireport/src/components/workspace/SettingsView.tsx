@@ -217,8 +217,14 @@ export function SettingsView({
         <dl className="mt-4 divide-y divide-slate-200 dark:divide-slate-800 text-sm">
           <div className="py-3 flex items-center justify-between gap-4">
             <dt className="text-slate-600 dark:text-slate-400">Document Analysis Pipeline</dt>
-            <dd className="font-medium text-emerald-700 dark:text-emerald-400 text-right">
-              {integrations.turnitinConfigured ? 'Turnitin Core Connected' : 'Forensic Engine Ready'}
+            <dd
+              className={`font-medium text-right ${
+                integrations.dabluesReportsConfigured
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              {integrations.dabluesReportsConfigured ? 'Dablues Reports Connected' : 'Dablues Reports Not Configured'}
             </dd>
           </div>
           <div className="py-3 flex items-center justify-between gap-4">

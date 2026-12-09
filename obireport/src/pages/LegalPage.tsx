@@ -46,7 +46,7 @@ export function LegalPage({ kind, theme, onToggleTheme }: LegalPageProps) {
             </ul>
             <h2 className="font-semibold text-lg text-slate-900 dark:text-white">How reports are processed</h2>
             <p>
-              Documents may be processed by a configured Turnitin integration or a configured AI
+              Documents may be processed by a configured Dablues Reports integration or a configured AI
               forensic engine. Documents may be retained for report access and retrieval while the
               account remains active. Manuscripts are not intentionally indexed into a public repository.
             </p>

@@ -50,7 +50,7 @@ export async function generateReportPdfBuffer(data: ReportPdfData): Promise<Buff
 
     // Engine
     doc.fontSize(12).font('Helvetica-Bold').text('Analysis Engine: ');
-    doc.font('Helvetica').text(data.engine === 'turnitin_api' ? 'Turnitin Core API' : 'ObiReport Forensic AI');
+    doc.font('Helvetica').text(data.engine === 'turnitin_api' ? 'Dablues Reports API' : 'ObiReport Forensic AI');
     doc.moveDown();
 
     // Summary

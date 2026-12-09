@@ -27,7 +27,7 @@ import {
 import { toDocumentDetail, toDocumentSummary, toPaymentRecord, toUserProfile } from './src/db/mappers.ts';
 import { authenticated, requireAuth } from './src/middleware/auth.ts';
 import { sendPaymentReceiptEmail } from './src/services/email.ts';
-import { isTurnitinConfigured } from './src/services/analyzer.ts';
+import { isDabluesReportsConfigured } from './src/services/analyzer.ts';
 import { DocumentValidationError } from './src/services/documentFormats.ts';
 import {
   deleteStoredFile,
@@ -164,7 +164,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // Config endpoint
 app.get('/api/config', (_req: Request, res: Response) => {
   res.json({
-    turnitinConfigured: isTurnitinConfigured(),
+    dabluesReportsConfigured: isDabluesReportsConfigured(),
     simulinkpayConfigured: isSimulinkPayConfigured(),
     packages: CREDIT_PACKAGES.map((creditPackage) => ({
       ...creditPackage,
@@ -185,7 +185,7 @@ app.get('/api/auth/me', requireAuth, authenticated(async (req, res) => {
       user: toUserProfile(req.user),
       stats,
       integrations: {
-        turnitinConfigured: isTurnitinConfigured(),
+        dabluesReportsConfigured: isDabluesReportsConfigured(),
         simulinkpayConfigured: isSimulinkPayConfigured(),
       },
     });
@@ -341,7 +341,7 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
       aiScore: Number(doc.ai_score ?? 0),
       reportSummary: doc.report_summary || '',
       reportDetails: (doc.report_details as Record<string, unknown>) || {},
-      engine: doc.engine || 'forensic_ai',
+      engine: doc.engine || 'turnitin_api',
       turnitinReportUrl: doc.turnitin_report_url || undefined,
     });
 
@@ -361,6 +361,10 @@ app.post('/api/documents/upload', requireAuth, upload.single('file'), authentica
   try {
     if (!req.file) {
       res.status(400).json({ error: 'No file uploaded.' });
+      return;
+    }
+    if (!['.pdf', '.docx'].includes(path.extname(req.file.originalname).toLowerCase())) {
+      res.status(400).json({ error: 'Dablues Reports supports PDF and DOCX uploads only.' });
       return;
     }
 

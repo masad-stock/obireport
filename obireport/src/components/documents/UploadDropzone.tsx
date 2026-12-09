@@ -6,6 +6,7 @@ import { formatBytes } from '../../utils/formatters';
 
 interface UploadDropzoneProps {
   credits: number;
+  dabluesReportsEnabled: boolean;
   onUploaded: (result: {
     document: DocumentDetail;
     processingStarted: boolean;
@@ -17,10 +18,12 @@ interface UploadDropzoneProps {
 }
 
 const MAX_SIZE_BYTES = 50 * 1024 * 1024;
-const ACCEPTED_EXTS = ['.pdf', '.docx', '.txt'];
+const ACCEPTED_EXTS = ['.pdf', '.docx'];
+const SUPPORTED_FORMATS_LABEL = 'PDF or DOCX';
 
 export function UploadDropzone({
   credits,
+  dabluesReportsEnabled,
   onUploaded,
   onError,
   onGoToBilling,
@@ -34,10 +37,14 @@ export function UploadDropzone({
 
   const validateAndSelect = (file: File | undefined) => {
     if (!file) return;
+    if (!dabluesReportsEnabled) {
+      onError('Dablues Reports is not configured. Verification submissions are unavailable.');
+      return;
+    }
     const lower = file.name.toLowerCase();
     const hasValidExt = ACCEPTED_EXTS.some((ext) => lower.endsWith(ext));
     if (!hasValidExt) {
-      onError('Unsupported format. Upload a .pdf, .docx, or .txt document.');
+      onError(`Unsupported format. Upload a ${SUPPORTED_FORMATS_LABEL} document.`);
       return;
     }
     if (file.size === 0) {
@@ -93,8 +100,13 @@ export function UploadDropzone({
             Submit Manuscript for Verification
           </h2>
           <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-            PDF, DOCX, or TXT up to 50 MB · 1 credit per completed check
+            {SUPPORTED_FORMATS_LABEL} up to 50 MB · 1 credit per completed check
           </p>
+          {!dabluesReportsEnabled && (
+            <p className="mt-1 text-sm text-amber-700 dark:text-amber-400" role="status">
+              Dablues Reports is not configured. Verification submissions are unavailable.
+            </p>
+          )}
         </div>
         {credits <= 0 && (
           <button
@@ -123,7 +135,8 @@ export function UploadDropzone({
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          disabled={!dabluesReportsEnabled}
           onChange={handleFileChange}
           className="hidden"
         />
@@ -140,9 +153,10 @@ export function UploadDropzone({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
+              disabled={!dabluesReportsEnabled}
               className="mt-4 w-full sm:w-auto min-h-[48px] px-6 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-medium transition-colors cursor-pointer"
             >
-              Choose File (PDF, DOCX, TXT)
+              Choose File ({SUPPORTED_FORMATS_LABEL})
             </button>
             <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
               Supports academic papers, theses, essays, and drafts up to 50 MB
@@ -208,7 +222,7 @@ export function UploadDropzone({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={uploading}
+                disabled={!dabluesReportsEnabled || uploading}
                 className="w-full sm:w-auto min-h-[48px] px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
               >
                 {uploading

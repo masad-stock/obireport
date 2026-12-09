@@ -15,7 +15,7 @@ export interface DashboardStats {
 }
 
 export interface IntegrationsStatus {
-  turnitinConfigured: boolean;
+  dabluesReportsConfigured: boolean;
   simulinkpayConfigured: boolean;
 }
 

@@ -31,7 +31,7 @@ const DEFAULT_STATS: DashboardStats = {
 };
 
 const DEFAULT_INTEGRATIONS: IntegrationsStatus = {
-  turnitinConfigured: false,
+  dabluesReportsConfigured: false,
   simulinkpayConfigured: false,
 };
 

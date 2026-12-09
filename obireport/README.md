@@ -1,14 +1,14 @@
 # ObiReport
 
 ObiReport is a pay-per-report academic document verification workspace. It uses React/Vite,
-Express, Supabase Auth/Postgres/Storage, Supabase-backed document jobs, optional Turnitin,
-Gemini forensic analysis, and a SimulinkPay M-Pesa gateway.
+Express, Supabase Auth/Postgres/Storage, Supabase-backed document jobs, Dablues Reports,
+and a SimulinkPay M-Pesa gateway.
 
 ## Requirements
 
 - Node.js 24 or newer
 - Supabase project
-- One optional analysis provider
+- A Dablues Reports API key for document verification
 - One optional M-Pesa payment provider
 
 ## Local setup
@@ -21,7 +21,11 @@ npm run dev
 ```
 
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in the Vite environment. Set server-only
-Supabase and provider secrets as described in `.env.example`.
+Supabase and provider secrets as described in `.env.example`. Dablues Reports is the required
+document-analysis provider; it reads `DABLUES_REPORTS_API_KEY` only on the server. Verification
+is unavailable until this key is configured. Restart the server after configuring it. Use
+`npx tsx src/examples/dabluesReports.ts <client-reference> <file-path>` for a standalone
+submission example.
 
 ## Database setup
 
@@ -44,7 +48,8 @@ npm test
 npm run build
 ```
 
-The test suite covers supported document formats and Kenyan M-Pesa phone normalization. Add
+The test suite covers the Dablues Reports API client, supported document formats, and Kenyan
+M-Pesa phone normalization. Add
 staging integration tests before live launch for Auth, RLS, upload/worker cleanup, payment
 callbacks, PDF export, and account deletion.
 

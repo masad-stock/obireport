@@ -381,6 +381,7 @@ export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShel
           ) : section === 'upload' ? (
             <UploadDropzone
               credits={profile?.credits ?? 0}
+              dabluesReportsEnabled={integrations.dabluesReportsConfigured}
               onUploaded={(res) => {
                 onNotify({
                   type: res.processingStarted ? 'info' : 'success',
@@ -470,6 +471,7 @@ export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShel
 
               <UploadDropzone
                 credits={profile?.credits ?? 0}
+                dabluesReportsEnabled={integrations.dabluesReportsConfigured}
                 onUploaded={(res) => {
                   onNotify({
                     type: res.processingStarted ? 'info' : 'success',
