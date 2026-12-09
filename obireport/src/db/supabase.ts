@@ -389,7 +389,7 @@ export async function markDocumentCompleted(
   result: {
     engine: 'turnitin_api' | 'forensic_ai';
     similarityScore: number;
-    aiScore: number;
+    aiScore: number | null;
     reportSummary: string;
     reportDetails: Record<string, unknown>;
     turnitinSubmissionId?: string;

@@ -32,3 +32,17 @@ test('generateReportPdfBuffer creates a valid PDF buffer and handles numeric/str
   assert.equal(buffer.subarray(0, 5).toString('latin1'), '%PDF-');
   assert.equal(buffer.length > 500, true);
 });
+
+test('generateReportPdfBuffer supports unavailable AI scores', async () => {
+  const buffer = await generateReportPdfBuffer({
+    filename: 'Thesis_Draft.pdf',
+    similarityScore: 14.5,
+    aiScore: null,
+    reportSummary: 'The AI writing indicator is unavailable.',
+    reportDetails: {},
+    engine: 'turnitin_api',
+  });
+
+  assert.equal(buffer.subarray(0, 5).toString('latin1'), '%PDF-');
+  assert.equal(buffer.length > 500, true);
+});

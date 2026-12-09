@@ -5,7 +5,7 @@ import { submitBufferAndAwaitReport } from './dabluesReports.ts';
 export interface AnalysisOutput {
   engine: 'turnitin_api';
   similarityScore: number;
-  aiScore: number;
+  aiScore: number | null;
   reportSummary: string;
   reportDetails: ReportDetails;
   turnitinSubmissionId?: string | null;
@@ -38,22 +38,34 @@ export async function analyzeDocumentContent(params: {
     reportScope: 'full',
   });
   const { similarityScore, aiScore, submission } = result;
+  const aiSummary =
+    aiScore === null
+      ? 'Dablues Reports did not provide an AI writing indicator for this document.'
+      : `Dablues Reports AI detection reported ${aiScore.toFixed(1)}%.`;
+  const verdict =
+    aiScore === null
+      ? similarityScore < 35
+        ? 'Similarity result available — AI writing indicator unavailable'
+        : 'Review similarity matches — AI writing indicator unavailable'
+      : similarityScore < 15 && aiScore < 20
+        ? 'Low Risk — Within standard academic thresholds'
+        : similarityScore < 35 && aiScore < 45
+          ? 'Moderate Risk — Review flagged citations and phrasing'
+          : 'High Risk — Significant overlap or synthetic writing markers detected';
 
   return {
     engine: 'turnitin_api',
     similarityScore,
     aiScore,
     turnitinSubmissionId: submission.id,
-    reportSummary: `Dablues Reports verification completed for reference ${submission.reference} with ${similarityScore.toFixed(1)}% similarity and ${aiScore.toFixed(1)}% AI writing indicator.`,
+    reportSummary:
+      aiScore === null
+        ? `Dablues Reports verification completed for reference ${submission.reference} with ${similarityScore.toFixed(1)}% similarity. ${aiSummary}`
+        : `Dablues Reports verification completed for reference ${submission.reference} with ${similarityScore.toFixed(1)}% similarity and ${aiScore.toFixed(1)}% AI writing indicator.`,
     reportDetails: {
       engineLabel: 'Dablues Reports API',
-      overallVerdict:
-        similarityScore < 15 && aiScore < 20
-          ? 'Low Risk — Within standard academic thresholds'
-          : similarityScore < 35 && aiScore < 45
-            ? 'Moderate Risk — Review flagged citations and phrasing'
-            : 'High Risk — Significant overlap or synthetic writing markers detected',
-      aiSignalsSummary: `Dablues Reports AI detection reported ${aiScore.toFixed(1)}%.`,
+      overallVerdict: verdict,
+      aiSignalsSummary: aiSummary,
       similaritySignalsSummary: `Dablues Reports detected ${similarityScore.toFixed(1)}% similarity.`,
       clientReference: submission.reference,
       sectionBreakdown: [],

@@ -4,7 +4,7 @@ import { isSafeHttpsUrl } from '../utils/security.ts';
 export interface ReportPdfData {
   filename: string;
   similarityScore: number;
-  aiScore: number;
+  aiScore: number | null;
   reportSummary: string;
   reportDetails: Record<string, unknown>;
   engine: string;
@@ -26,7 +26,7 @@ export async function generateReportPdfBuffer(data: ReportPdfData): Promise<Buff
     doc.on('error', reject);
 
     const similarityScore = toFiniteNumber(data.similarityScore);
-    const aiScore = toFiniteNumber(data.aiScore);
+    const aiScore = data.aiScore === null ? null : toFiniteNumber(data.aiScore);
 
     // Header
     doc.fontSize(24).font('Helvetica-Bold').text('ObiReport', { align: 'center' });
@@ -45,7 +45,7 @@ export async function generateReportPdfBuffer(data: ReportPdfData): Promise<Buff
     doc.font('Helvetica').text(`${similarityScore.toFixed(1)}%`);
     doc.moveDown(0.3);
     doc.fontSize(12).font('Helvetica-Bold').text('AI Writing Score: ');
-    doc.font('Helvetica').text(`${aiScore.toFixed(1)}%`);
+    doc.font('Helvetica').text(aiScore === null ? 'Not available' : `${aiScore.toFixed(1)}%`);
     doc.moveDown();
 
     // Engine

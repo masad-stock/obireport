@@ -339,7 +339,7 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
     const pdfBuffer = await generateReportPdfBuffer({
       filename: doc.filename,
       similarityScore: Number(doc.similarity_score ?? 0),
-      aiScore: Number(doc.ai_score ?? 0),
+      aiScore: doc.ai_score === null ? null : Number(doc.ai_score),
       reportSummary: doc.report_summary || '',
       reportDetails: (doc.report_details as Record<string, unknown>) || {},
       engine: doc.engine || 'turnitin_api',

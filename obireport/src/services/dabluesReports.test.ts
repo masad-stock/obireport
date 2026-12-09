@@ -177,6 +177,77 @@ test('accepts submission responses wrapped in data and submission envelopes', as
   assert.equal(result.status, 'processing');
 });
 
+test('normalizes Dablues percentage fields and missing status from completed response data', async () => {
+  const requests: string[] = [];
+  const client = new DabluesReportsClient({
+    apiKey: 'test-key',
+    sleep: async () => {
+      assert.fail('A completed response should not be polled again.');
+    },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith('/submissions')) {
+        return jsonResponse({
+          id: 'sub-percent',
+          reference: 'percentage-reference',
+          status: null,
+          similarity_pct: 21.5,
+          ai_pct: 36.2,
+          ai_unavailable: false,
+          reports: { similarity: true, ai: true },
+        }, 202);
+      }
+      return new Response(new Uint8Array([37, 80, 68, 70]), {
+        headers: { 'Content-Type': 'application/pdf' },
+      });
+    },
+  });
+
+  const result = await client.submitAndAwaitReport({
+    fileName: 'paper.pdf',
+    file: new Uint8Array([1]),
+    reference: 'percentage-reference',
+  });
+
+  assert.equal(result.submission.status, 'completed');
+  assert.equal(result.similarityScore, 21.5);
+  assert.equal(result.aiScore, 36.2);
+  assert.equal(requests.filter((url) => url.includes('/reports/')).length, 2);
+});
+
+test('completes successfully when Dablues marks the AI score unavailable', async () => {
+  const client = new DabluesReportsClient({
+    apiKey: 'test-key',
+    fetchImpl: async (input) => {
+      if (String(input).endsWith('/submissions')) {
+        return jsonResponse({
+          id: 'sub-ai-unavailable',
+          reference: 'ai-unavailable-reference',
+          status: null,
+          similarity_pct: 12.4,
+          ai_pct: null,
+          ai_unavailable: true,
+          reports: { similarity: true },
+        }, 202);
+      }
+      return new Response(new Uint8Array([37, 80, 68, 70]), {
+        headers: { 'Content-Type': 'application/pdf' },
+      });
+    },
+  });
+
+  const result = await client.submitAndAwaitReport({
+    fileName: 'paper.pdf',
+    file: new Uint8Array([1]),
+    reference: 'ai-unavailable-reference',
+  });
+
+  assert.equal(result.submission.status, 'completed');
+  assert.equal(result.similarityScore, 12.4);
+  assert.equal(result.aiScore, null);
+});
+
 test('reports received fields when a submission response has an unexpected shape', async () => {
   const client = new DabluesReportsClient({
     apiKey: 'test-key',

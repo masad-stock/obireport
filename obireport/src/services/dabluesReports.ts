@@ -30,6 +30,9 @@ export interface DabluesSubmission {
   id: string;
   reference: string;
   status: string;
+  similarity_pct?: number | string | null;
+  ai_pct?: number | string | null;
+  ai_unavailable?: boolean;
   similarity_score?: number | null;
   ai_score?: number | null;
   similarityScore?: number | null;
@@ -170,18 +173,49 @@ function submissionFrom(value: unknown): DabluesSubmission {
     candidate = current[wrapper];
   }
 
-  if (
-    !isRecord(candidate) ||
-    typeof candidate.id !== 'string' ||
-    typeof candidate.reference !== 'string' ||
-    typeof candidate.status !== 'string'
-  ) {
-    const receivedFields = isRecord(candidate) ? Object.keys(candidate).slice(0, 12).join(', ') : '';
+  if (!isRecord(candidate)) {
+    throw new Error('Dablues API returned an invalid submission (expected an object).');
+  }
+  const id =
+    typeof candidate.id === 'string'
+      ? candidate.id
+      : typeof candidate.id === 'number' && Number.isFinite(candidate.id)
+        ? String(candidate.id)
+        : undefined;
+  if (!id || typeof candidate.reference !== 'string') {
+    const receivedFields = Object.entries(candidate)
+      .slice(0, 12)
+      .map(([key, field]) => `${key}:${field === null ? 'null' : Array.isArray(field) ? 'array' : typeof field}`)
+      .join(', ');
     throw new Error(
-      `Dablues API returned an invalid submission (expected id, reference, status; received fields: ${receivedFields || 'none'}).`
+      `Dablues API returned an invalid submission (expected id and reference; received fields: ${receivedFields || 'none'}).`
     );
   }
-  return candidate as DabluesSubmission;
+
+  const similarityScore =
+    candidate.similarity_pct ??
+    candidate.similarity_score ??
+    candidate.similarityScore ??
+    (isRecord(candidate.scores) ? candidate.scores.similarity : undefined);
+  const aiScore =
+    candidate.ai_pct ??
+    candidate.ai_score ??
+    candidate.aiScore ??
+    (isRecord(candidate.scores) ? candidate.scores.ai : undefined);
+  const hasSimilarityScore =
+    similarityScore !== null &&
+    similarityScore !== undefined &&
+    Number.isFinite(Number(similarityScore));
+  const hasAiScore =
+    aiScore !== null && aiScore !== undefined && Number.isFinite(Number(aiScore));
+  const status =
+    typeof candidate.status === 'string' && candidate.status.trim()
+      ? candidate.status
+      : hasSimilarityScore && (hasAiScore || candidate.ai_unavailable === true)
+        ? 'completed'
+        : 'processing';
+
+  return { ...candidate, id, status } as DabluesSubmission;
 }
 
 function submissionListFrom(value: unknown): DabluesSubmission[] {
@@ -192,11 +226,23 @@ function submissionListFrom(value: unknown): DabluesSubmission[] {
   throw new Error('Dablues API returned an invalid submissions list.');
 }
 
-function getScore(submission: DabluesSubmission, kind: 'similarity' | 'ai'): number {
+function getScore(submission: DabluesSubmission, kind: 'similarity'): number;
+function getScore(submission: DabluesSubmission, kind: 'ai'): number | null;
+function getScore(submission: DabluesSubmission, kind: 'similarity' | 'ai'): number | null {
   const score =
     kind === 'similarity'
-      ? submission.similarity_score ?? submission.similarityScore ?? submission.scores?.similarity
-      : submission.ai_score ?? submission.aiScore ?? submission.scores?.ai;
+      ? submission.similarity_pct ??
+        submission.similarity_score ??
+        submission.similarityScore ??
+        submission.scores?.similarity
+      : submission.ai_pct ?? submission.ai_score ?? submission.aiScore ?? submission.scores?.ai;
+  if (
+    kind === 'ai' &&
+    submission.ai_unavailable === true &&
+    (score === null || score === undefined || score === '')
+  ) {
+    return null;
+  }
   const parsed = Number(score);
   if (!Number.isFinite(parsed)) {
     throw new Error(`Dablues API did not return a valid ${kind} score.`);
@@ -352,7 +398,7 @@ export class DabluesReportsClient {
 export interface DabluesReportResult {
   submission: DabluesSubmission;
   similarityScore: number;
-  aiScore: number;
+  aiScore: number | null;
   reports: {
     similarity: Buffer;
     ai: Buffer;
