@@ -1,6 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import type { ReportDetails } from '../types';
+import type { ReportDetails } from '../types/index.ts';
+import { isSafeHttpsUrl } from '../utils/security.ts';
 import { getStoredFileBuffer } from './extraction.ts';
+
+const TURNITIN_TIMEOUT_MS = 30_000;
 
 export interface AnalysisOutput {
   engine: 'turnitin_api' | 'forensic_ai';
@@ -13,7 +16,9 @@ export interface AnalysisOutput {
 }
 
 export function isTurnitinConfigured(): boolean {
-  return Boolean(process.env.TURNITIN_API_URL?.trim() && process.env.TURNITIN_API_KEY?.trim());
+  const url = process.env.TURNITIN_API_URL?.trim();
+  const key = process.env.TURNITIN_API_KEY?.trim();
+  return Boolean(url && key && isSafeHttpsUrl(url));
 }
 
 function getGeminiClient(): GoogleGenAI {
@@ -25,7 +30,7 @@ function getGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'ObiReport/1.0',
       },
     },
   });
@@ -37,8 +42,12 @@ async function runTurnitinIntegration(params: {
   storagePath: string;
   fileType: string;
 }): Promise<AnalysisOutput> {
-  const baseUrl = process.env.TURNITIN_API_URL!.replace(/\/+$/, '');
-  const apiKey = process.env.TURNITIN_API_KEY!;
+  const rawBaseUrl = process.env.TURNITIN_API_URL?.trim() || '';
+  if (!isSafeHttpsUrl(rawBaseUrl)) {
+    throw new Error('TURNITIN_API_URL must be a valid HTTPS URL.');
+  }
+  const baseUrl = rawBaseUrl.replace(/\/+$/, '');
+  const apiKey = process.env.TURNITIN_API_KEY!.trim();
   const headers = {
     Authorization: `Bearer ${apiKey}`,
     'X-Turnitin-Integration-Name': 'ObiReport',
@@ -58,6 +67,7 @@ async function runTurnitinIntegration(params: {
       submitter: `user_${params.userId}`,
       owner_default_permission_set: 'USER',
     }),
+    signal: AbortSignal.timeout(TURNITIN_TIMEOUT_MS),
   });
 
   if (!createRes.ok) {
@@ -68,16 +78,18 @@ async function runTurnitinIntegration(params: {
   const submission = (await createRes.json()) as { id: string };
   const submissionId = submission.id;
 
-  // 2. Upload file content - fetch from R2
+  // 2. Upload file content from Supabase Storage
   const fileBuffer = await getStoredFileBuffer(params.storagePath);
-  const uploadRes = await fetch(`${baseUrl}/api/v1/submissions/${submissionId}/original`, {
+  const safeDispositionName = params.filename.replace(/[\r\n"\\]/g, '_');
+  const uploadRes = await fetch(`${baseUrl}/api/v1/submissions/${encodeURIComponent(submissionId)}/original`, {
     method: 'PUT',
     headers: {
       ...headers,
       'Content-Type': 'binary/octet-stream',
-      'Content-Disposition': `inline; filename="${params.filename.replace(/"/g, '')}"`,
+      'Content-Disposition': `inline; filename="${safeDispositionName}"`,
     },
     body: new Uint8Array(fileBuffer),
+    signal: AbortSignal.timeout(TURNITIN_TIMEOUT_MS),
   });
 
   if (!uploadRes.ok) {
@@ -86,7 +98,7 @@ async function runTurnitinIntegration(params: {
   }
 
   // 3. Request similarity report
-  const simReqRes = await fetch(`${baseUrl}/api/v1/submissions/${submissionId}/similarity`, {
+  const simReqRes = await fetch(`${baseUrl}/api/v1/submissions/${encodeURIComponent(submissionId)}/similarity`, {
     method: 'PUT',
     headers: {
       ...headers,
@@ -97,6 +109,7 @@ async function runTurnitinIntegration(params: {
         search_repositories: ['INTERNET', 'SUBMITTED_WORK', 'PUBLICATION'],
       },
     }),
+    signal: AbortSignal.timeout(TURNITIN_TIMEOUT_MS),
   });
 
   if (!simReqRes.ok) {
@@ -111,8 +124,9 @@ async function runTurnitinIntegration(params: {
 
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    const pollRes = await fetch(`${baseUrl}/api/v1/submissions/${submissionId}/similarity`, {
+    const pollRes = await fetch(`${baseUrl}/api/v1/submissions/${encodeURIComponent(submissionId)}/similarity`, {
       headers,
+      signal: AbortSignal.timeout(TURNITIN_TIMEOUT_MS),
     });
     if (!pollRes.ok) continue;
     const simData = (await pollRes.json()) as {
@@ -132,12 +146,40 @@ async function runTurnitinIntegration(params: {
     throw new Error('Turnitin report generation timed out. Please retry verification.');
   }
 
+  // Attempt to request a viewer launch URL if supported
+  let viewerUrl: string | null = null;
+  try {
+    const viewerRes = await fetch(
+      `${baseUrl}/api/v1/submissions/${encodeURIComponent(submissionId)}/viewer-url`,
+      {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          viewer_user_id: `user_${params.userId}`,
+          locale: 'en-US',
+        }),
+        signal: AbortSignal.timeout(TURNITIN_TIMEOUT_MS),
+      }
+    );
+    if (viewerRes.ok) {
+      const viewerData = (await viewerRes.json()) as { viewer_url?: string };
+      if (isSafeHttpsUrl(viewerData.viewer_url)) {
+        viewerUrl = viewerData.viewer_url!;
+      }
+    }
+  } catch {
+    viewerUrl = null;
+  }
+
   return {
     engine: 'turnitin_api',
     similarityScore: Math.min(100, Math.max(0, similarityPercent)),
     aiScore: Math.min(100, Math.max(0, aiPercent)),
     turnitinSubmissionId: submissionId,
-    turnitinReportUrl: `${baseUrl}/api/v1/submissions/${submissionId}/viewer-url`,
+    turnitinReportUrl: viewerUrl,
     reportSummary: `Turnitin Core API verification completed with ${similarityPercent.toFixed(1)}% overall similarity and ${aiPercent.toFixed(1)}% AI writing indicator.`,
     reportDetails: {
       engineLabel: 'Turnitin Core API',
@@ -152,7 +194,7 @@ async function runTurnitinIntegration(params: {
       sectionBreakdown: [],
       flaggedPassages: [],
       recommendations: [
-        'Open the full Turnitin viewer report to inspect source-by-source matches.',
+        'Inspect source-by-source matches and ensure paraphrased sections include original synthesis.',
         'Verify direct quotations are enclosed in quotation marks with page/author citations.',
       ],
     },
@@ -199,7 +241,7 @@ Ground every flagged passage directly in verbatim excerpts from the submitted do
   }
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
     contents,
     config: {
       systemInstruction,
@@ -310,29 +352,35 @@ Ground every flagged passage directly in verbatim excerpts from the submitted do
     engine: 'forensic_ai',
     similarityScore: clampScore(parsed.similarityScore),
     aiScore: clampScore(parsed.aiScore),
-    reportSummary: parsed.reportSummary,
+    reportSummary: String(parsed.reportSummary || ''),
     reportDetails: {
       engineLabel: 'ObiReport Forensic AI & Stylometry Engine',
-      overallVerdict: parsed.overallVerdict,
-      aiSignalsSummary: parsed.aiSignalsSummary,
-      similaritySignalsSummary: parsed.similaritySignalsSummary,
-      sectionBreakdown: (parsed.sectionBreakdown || []).slice(0, 8).map((sec: { section: string; similarityPercent: number; aiPercent: number; notes: string }) => ({
-        section: sec.section,
-        similarityPercent: clampScore(sec.similarityPercent),
-        aiPercent: clampScore(sec.aiPercent),
-        notes: sec.notes,
-      })),
-      flaggedPassages: (parsed.flaggedPassages || []).slice(0, 12).map((p) => ({
-        excerpt: p.excerpt,
-        category:
-          p.category === 'similarity_match' || p.category === 'citation_gap'
-            ? p.category
-            : 'ai_pattern',
-        confidence: clampScore(p.confidence),
-        sourceHint: p.sourceHint,
-        explanation: p.explanation,
-      })),
-      recommendations: (parsed.recommendations || []).slice(0, 6),
+      overallVerdict: String(parsed.overallVerdict || ''),
+      aiSignalsSummary: String(parsed.aiSignalsSummary || ''),
+      similaritySignalsSummary: String(parsed.similaritySignalsSummary || ''),
+      sectionBreakdown: (Array.isArray(parsed.sectionBreakdown) ? parsed.sectionBreakdown : [])
+        .slice(0, 8)
+        .map((sec) => ({
+          section: String(sec.section || 'Section'),
+          similarityPercent: clampScore(sec.similarityPercent),
+          aiPercent: clampScore(sec.aiPercent),
+          notes: String(sec.notes || ''),
+        })),
+      flaggedPassages: (Array.isArray(parsed.flaggedPassages) ? parsed.flaggedPassages : [])
+        .slice(0, 12)
+        .map((p) => ({
+          excerpt: String(p.excerpt || ''),
+          category:
+            p.category === 'similarity_match' || p.category === 'citation_gap'
+              ? p.category
+              : 'ai_pattern',
+          confidence: clampScore(p.confidence),
+          sourceHint: String(p.sourceHint || ''),
+          explanation: String(p.explanation || ''),
+        })),
+      recommendations: (Array.isArray(parsed.recommendations) ? parsed.recommendations : [])
+        .slice(0, 6)
+        .map((r) => String(r)),
     },
   };
 }

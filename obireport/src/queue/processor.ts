@@ -4,8 +4,10 @@ import {
   markDocumentCompleted,
   markDocumentFailedAndRefundCredit,
 } from '../db/supabase.ts';
+import { sanitizeErrorMessageForClient } from '../utils/security.ts';
 
 const WORKER_POLL_INTERVAL_MS = 5_000;
+const MAX_JOBS_PER_CYCLE = 5;
 
 export async function processDocumentJob(document: {
   user_id: string;
@@ -35,42 +37,57 @@ export async function processDocumentJob(document: {
     });
     return true;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Document verification failed.';
+    const rawMessage = error instanceof Error ? error.message : 'Document verification failed.';
+    const safeMessage = sanitizeErrorMessageForClient(rawMessage, 'Document verification failed.');
     console.error(`Analysis failed for document ${document.id}:`, error);
-    await markDocumentFailedAndRefundCredit(document.user_id, document.id, message);
+    await markDocumentFailedAndRefundCredit(document.user_id, document.id, safeMessage);
     return false;
   }
 }
 
-export async function processPendingDocuments(): Promise<number> {
-  const documents = await claimPendingDocuments(1);
+export async function processPendingDocuments(shouldStop?: () => boolean): Promise<number> {
   let processed = 0;
 
-  for (const document of documents) {
-    if (await processDocumentJob(document)) {
-      processed++;
+  for (let i = 0; i < MAX_JOBS_PER_CYCLE; i += 1) {
+    if (shouldStop?.()) break;
+    const documents = await claimPendingDocuments(1);
+    if (documents.length === 0) {
+      break;
+    }
+
+    for (const document of documents) {
+      if (await processDocumentJob(document)) {
+        processed += 1;
+      }
     }
   }
 
   return processed;
 }
 
-export function startDocumentWorker(): () => void {
+export function startDocumentWorker(): () => Promise<void> {
   let running = false;
+  let stopping = false;
+  let activeRun: Promise<void> | null = null;
 
   const run = async () => {
-    if (running) {
+    if (running || stopping) {
       return;
     }
 
     running = true;
-    try {
-      await processPendingDocuments();
-    } catch (error) {
-      console.error('Document worker cycle failed:', error);
-    } finally {
-      running = false;
-    }
+    activeRun = (async () => {
+      try {
+        await processPendingDocuments(() => stopping);
+      } catch (error) {
+        console.error('Document worker cycle failed:', error);
+      } finally {
+        running = false;
+        activeRun = null;
+      }
+    })();
+
+    await activeRun;
   };
 
   const timer = setInterval(() => {
@@ -79,5 +96,14 @@ export function startDocumentWorker(): () => void {
   timer.unref();
   void run();
 
-  return () => clearInterval(timer);
+  return async () => {
+    stopping = true;
+    clearInterval(timer);
+    if (activeRun) {
+      await Promise.race([
+        activeRun,
+        new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+      ]);
+    }
+  };
 }

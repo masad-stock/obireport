@@ -1,20 +1,85 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# ObiReport
 
-# Run and deploy your AI Studio app
+ObiReport is a pay-per-report academic document verification workspace. It uses React/Vite,
+Express, Supabase Auth/Postgres/Storage, Supabase-backed document jobs, optional Turnitin,
+Gemini forensic analysis, and a SimulinkPay M-Pesa gateway.
 
-This contains everything you need to run your app locally.
+## Requirements
 
-View your app in AI Studio: https://ai.studio/apps/cc4d4507-9c4d-49d8-82b2-63373535e01c
+- Node.js 24 or newer
+- Supabase project
+- One optional analysis provider
+- One optional M-Pesa payment provider
 
-## Run Locally
+## Local setup
 
-**Prerequisites:**  Node.js
+```powershell
+cd "C:\My Web Sites\OBIREPORT\obireport"
+npm ci
+Copy-Item .env.example .env.local
+npm run dev
+```
 
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in the Vite environment. Set server-only
+Supabase and provider secrets as described in `.env.example`.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Database setup
+
+Create a development Supabase project and apply `supabase-schema.sql` before running the app.
+Create the private `documents` Storage bucket through the SQL migration and verify RLS as an
+authenticated test user.
+
+Before production:
+
+1. Test a fresh database and an existing-database upgrade path.
+2. Test profile synchronization under retries and duplicate events.
+3. Verify authenticated users cannot read or mutate another user's records/files.
+4. Rehearse database backup and restoration.
+
+## Validation
+
+```powershell
+npm run lint
+npm test
+npm run build
+```
+
+The test suite covers supported document formats and Kenyan M-Pesa phone normalization. Add
+staging integration tests before live launch for Auth, RLS, upload/worker cleanup, payment
+callbacks, PDF export, and account deletion.
+
+## Worker model
+
+The Express process starts a restart-safe polling worker. Workers claim documents atomically
+through Supabase RPCs, mark jobs as processing, retry recoverable failures, and refund one credit
+after the configured attempt limit.
+
+For production reliability:
+
+- Run one or more long-lived Node instances on a Node 24+ host.
+- Configure `/api/health` as the service health check.
+- Configure central logs and alerts for worker, webhook, database, and provider failures.
+- If using an external processor, protect `/api/admin/process-pending` with `CRON_SECRET`.
+
+## Payments
+
+The payment endpoint creates a pending purchase, sends an STK push, and reconciles the verified
+gateway callback. Never enable live credentials until the sandbox callback matrix passes:
+
+- succeeded callback
+- failed callback
+- duplicate callback
+- unknown transaction/reference
+- invalid signature
+- amount/currency mismatch
+- pending timeout
+
+Set the webhook to `https://<production-domain>/api/payments/callback`.
+
+## Supabase Auth redirects
+
+Configure:
+
+- Site URL: `https://<production-domain>/`
+- Callback: `https://<production-domain>/auth/callback`
+- Password reset: `https://<production-domain>/reset-password`

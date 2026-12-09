@@ -52,6 +52,11 @@ export const requireAuth = async (
       return;
     }
 
+    if (!user.email) {
+      res.status(403).json({ error: 'Account email is required to access ObiReport.' });
+      return;
+    }
+
     (req as AuthRequest).user = await syncAuthUserProfile(user);
     next();
   } catch (error) {

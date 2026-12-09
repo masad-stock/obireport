@@ -6,28 +6,29 @@ import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import {
-  createDocument,
-  deleteDocument,
-  getUserDashboardStats,
-  getDocumentById,
-  listDocuments,
-  reserveCreditAndStartProcessing,
-} from './src/db/supabase.ts';
-import {
-  createPayment,
-  listPayments,
-  reconcilePaymentWebhook,
   attachGatewayTransaction,
-  getPaymentByReference,
+  createDocument,
+  createPayment,
+  deleteDocument,
+  getDocumentById,
   getPaymentByGatewayId,
+  getPaymentByReference,
   getUserCredits,
+  getUserDashboardStats,
+  getUserEmailAndName,
+  listDocuments,
+  listPayments,
+  listPendingPaymentsWithGatewayId,
+  reconcilePaymentWebhook,
+  reserveCreditAndStartProcessing,
   updatePayment,
+  updateUserDisplayName,
 } from './src/db/supabase.ts';
-import { updateUserDisplayName } from './src/db/supabase.ts';
 import { toDocumentDetail, toDocumentSummary, toPaymentRecord, toUserProfile } from './src/db/mappers.ts';
 import { authenticated, requireAuth } from './src/middleware/auth.ts';
 import { sendPaymentReceiptEmail } from './src/services/email.ts';
 import { isTurnitinConfigured } from './src/services/analyzer.ts';
+import { DocumentValidationError } from './src/services/documentFormats.ts';
 import {
   deleteStoredFile,
   MAX_FILE_SIZE_BYTES,
@@ -37,26 +38,65 @@ import { generateReportPdfBuffer } from './src/services/pdfExport.ts';
 import { processPendingDocuments, startDocumentWorker } from './src/queue/processor.ts';
 import {
   CREDIT_PACKAGES,
+  getPaymentStatus,
   initiateStkPush,
   isSimulinkPayConfigured,
+  mapGatewayStatus,
   normalizeKenyanPhone,
-  verifySimulinkPayWebhookSignature,
   parseSimulinkPayWebhook,
-  SimulinkPayWebhookEvent,
   SimulinkPayError,
+  type SimulinkPayWebhookEvent,
+  verifySimulinkPayWebhookSignature,
 } from './src/services/simulinkpay.ts';
+import { deleteAuthUserAccount } from './src/lib/supabase.ts';
+import {
+  createRateLimiter,
+  sanitizeContentDispositionFilename,
+  timingSafeEqualString,
+} from './src/utils/security.ts';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+const isProd = process.env.NODE_ENV === 'production';
 
-app.use((_req, res, next) => {
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY === 'false') {
+  app.set('trust proxy', false);
+} else {
+  app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+}
+
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co"
+  );
+  if (isProd && (req.secure || req.header('x-forwarded-proto') === 'https')) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   next();
 });
+
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+app.use('/api', createRateLimiter({ windowMs: 60_000, max: 180, prefix: 'global' }));
+app.use('/api/payments/initiate', createRateLimiter({ windowMs: 60_000, max: 15, prefix: 'payments-init' }));
+app.use('/api/payments/reconcile-pending', createRateLimiter({ windowMs: 60_000, max: 30, prefix: 'payments-reconcile' }));
+app.use('/api/payments/callback', createRateLimiter({ windowMs: 60_000, max: 120, prefix: 'payments-webhook' }));
+app.use('/api/documents/upload', createRateLimiter({ windowMs: 60_000, max: 10, prefix: 'uploads' }));
+app.use('/api/user/account', createRateLimiter({ windowMs: 60_000, max: 5, prefix: 'account-delete' }));
 
 // Preserve rawBody for HMAC webhook signature verification
 app.use(
@@ -75,6 +115,31 @@ const upload = multer({
     files: 1,
   },
 });
+
+async function sendReceiptForCompletedPayment(payment: {
+  user_id: string;
+  description: string | null;
+  credits_purchased: number;
+  amount_cents: number;
+  simulinkpay_reference: string | null;
+  reference: string;
+}): Promise<void> {
+  try {
+    const user = await getUserEmailAndName(payment.user_id);
+    if (user?.email) {
+      await sendPaymentReceiptEmail(
+        user.email,
+        user.full_name ?? null,
+        payment.description || 'Credit Purchase',
+        payment.credits_purchased,
+        payment.amount_cents / 100,
+        payment.simulinkpay_reference || payment.reference
+      );
+    }
+  } catch (emailError) {
+    console.warn('Failed to send payment receipt email:', emailError);
+  }
+}
 
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
@@ -118,11 +183,11 @@ app.get('/api/auth/me', requireAuth, authenticated(async (req, res) => {
 // List documents
 app.get('/api/documents', requireAuth, authenticated(async (req, res) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page as string) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
-    const status = req.query.status as string;
-    const search = req.query.search as string;
-    const sortBy = req.query.sortBy as string;
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
+    const status = req.query.status as string | undefined;
+    const search = req.query.search as string | undefined;
+    const sortBy = req.query.sortBy as string | undefined;
     const sortOrder = req.query.sortDir === 'asc' ? 'asc' : 'desc';
     const scoreRange = ['low', 'moderate', 'high'].includes(req.query.scoreRange as string)
       ? (req.query.scoreRange as 'low' | 'moderate' | 'high')
@@ -145,7 +210,7 @@ app.get('/api/documents', requireAuth, authenticated(async (req, res) => {
       total: result.total,
       page,
       limit,
-      totalPages: Math.ceil(result.total / limit),
+      totalPages: Math.max(1, Math.ceil(result.total / limit)),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to list documents.';
@@ -193,6 +258,7 @@ app.get('/api/documents/:id/status', requireAuth, authenticated(async (req, res)
     res.json({
       id: doc.id,
       status: doc.status,
+      creditReserved: Boolean(doc.credit_reserved),
       similarityScore: doc.similarity_score === null ? null : String(doc.similarity_score),
       aiScore: doc.ai_score === null ? null : String(doc.ai_score),
       errorMessage: doc.error_message,
@@ -256,16 +322,17 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
 
     const pdfBuffer = await generateReportPdfBuffer({
       filename: doc.filename,
-      similarityScore: doc.similarity_score || 0,
-      aiScore: doc.ai_score || 0,
+      similarityScore: Number(doc.similarity_score ?? 0),
+      aiScore: Number(doc.ai_score ?? 0),
       reportSummary: doc.report_summary || '',
-      reportDetails: doc.report_details as Record<string, unknown> || {},
+      reportDetails: (doc.report_details as Record<string, unknown>) || {},
       engine: doc.engine || 'forensic_ai',
       turnitinReportUrl: doc.turnitin_report_url || undefined,
     });
 
+    const safeFilename = sanitizeContentDispositionFilename(doc.filename);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="obireport-${doc.filename.replace(/\.[^/.]+$/, '')}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="obireport-${safeFilename}.pdf"`);
     res.send(pdfBuffer);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to export PDF.';
@@ -275,6 +342,7 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
 
 // Upload document
 app.post('/api/documents/upload', requireAuth, upload.single('file'), authenticated(async (req, res) => {
+  let storagePath: string | null = null;
   try {
     if (!req.file) {
       res.status(400).json({ error: 'No file uploaded.' });
@@ -288,6 +356,7 @@ app.post('/api/documents/upload', requireAuth, upload.single('file'), authentica
       mimetype: req.file.mimetype,
       buffer: req.file.buffer,
     });
+    storagePath = extracted.storagePath;
 
     const created = await createDocument({
       user_id: req.user.id,
@@ -331,6 +400,15 @@ app.post('/api/documents/upload', requireAuth, upload.single('file'), authentica
       message: 'Document uploaded. Call /api/documents/:id/process to start verification.',
     });
   } catch (error) {
+    if (storagePath) {
+      await deleteStoredFile(req.user.id, storagePath).catch((cleanupError) => {
+        console.error('Failed to clean up uploaded document after request failure:', cleanupError);
+      });
+    }
+    if (error instanceof DocumentValidationError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
     const message = error instanceof Error ? error.message : 'Upload failed.';
     res.status(500).json({ error: message });
   }
@@ -351,8 +429,8 @@ app.post('/api/documents/:id/process', requireAuth, authenticated(async (req, re
       return;
     }
 
-    if (doc.status !== 'pending' && doc.status !== 'failed') {
-      res.status(409).json({ error: 'Document is already processing or completed.' });
+    if ((doc.status !== 'pending' && doc.status !== 'failed') || doc.credit_reserved) {
+      res.status(409).json({ error: 'Document is already queued, processing, or completed.' });
       return;
     }
 
@@ -401,6 +479,60 @@ app.get('/api/payments/history', requireAuth, authenticated(async (req, res) => 
   }
 }));
 
+app.post('/api/payments/reconcile-pending', requireAuth, authenticated(async (req, res) => {
+  try {
+    let updatedCount = 0;
+
+    if (isSimulinkPayConfigured()) {
+      const pendingPayments = await listPendingPaymentsWithGatewayId(req.user.id, 5);
+      for (const pending of pendingPayments) {
+        const gatewayId = Number(pending.simulinkpay_transaction_id);
+        if (!Number.isSafeInteger(gatewayId) || gatewayId <= 0) {
+          continue;
+        }
+
+        try {
+          const gatewayPayment = await getPaymentStatus(gatewayId);
+          if (
+            gatewayPayment.currency !== pending.currency ||
+            Math.round(gatewayPayment.amount * 100) !== pending.amount_cents
+          ) {
+            continue;
+          }
+
+          const mappedStatus = mapGatewayStatus(gatewayPayment.status);
+          if (mappedStatus === 'pending') {
+            continue;
+          }
+
+          const result = await reconcilePaymentWebhook({
+            referenceOrExternalId: pending.reference,
+            status: mappedStatus,
+            transactionId: String(gatewayPayment.id),
+            gatewayReference: gatewayPayment.receipt_number ?? undefined,
+            metadata: { polledStatus: gatewayPayment },
+          });
+
+          if (result.found && !result.alreadyProcessed && result.payment) {
+            updatedCount += 1;
+            if (mappedStatus === 'completed') {
+              await sendReceiptForCompletedPayment(result.payment);
+            }
+          }
+        } catch (pollErr) {
+          console.warn(`Pending payment status check failed for ${pending.id}:`, pollErr);
+        }
+      }
+    }
+
+    const payments = await listPayments(req.user.id);
+    res.json({ payments: payments.map(toPaymentRecord), updatedCount });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to reconcile pending payments.';
+    res.status(500).json({ error: message });
+  }
+}));
+
 app.get('/api/payments/balance', requireAuth, authenticated(async (req, res) => {
   try {
     const credits = await getUserCredits(req.user.id);
@@ -413,11 +545,32 @@ app.get('/api/payments/balance', requireAuth, authenticated(async (req, res) => 
 
 app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) => {
   try {
-    const { packageId, phoneNumber } = req.body as { packageId?: string; phoneNumber?: string };
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Invalid request body.' });
+      return;
+    }
 
-    if (!packageId || !phoneNumber) {
+    const { packageId, phoneNumber, documentId } = req.body as {
+      packageId?: unknown;
+      phoneNumber?: unknown;
+      documentId?: unknown;
+    };
+
+    if (typeof packageId !== 'string' || typeof phoneNumber !== 'string' || !packageId || !phoneNumber) {
       res.status(400).json({ error: 'Package ID and phone number are required.' });
       return;
+    }
+
+    if (documentId !== undefined) {
+      if (typeof documentId !== 'string' || !UUID_REGEX.test(documentId)) {
+        res.status(400).json({ error: 'Invalid document ID.' });
+        return;
+      }
+      const doc = await getDocumentById(documentId, req.user.id);
+      if (!doc) {
+        res.status(404).json({ error: 'Document not found.' });
+        return;
+      }
     }
 
     const pkg = CREDIT_PACKAGES.find((p) => p.id === packageId);
@@ -436,6 +589,7 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
 
     const paymentRecord = await createPayment({
       user_id: req.user.id,
+      document_id: typeof documentId === 'string' ? documentId : undefined,
       amount_cents: pkg.amountKes * 100,
       credits_purchased: pkg.credits,
       currency: 'KES',
@@ -450,44 +604,49 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
       return;
     }
 
+    let stk;
     try {
-      const stk = await initiateStkPush({
+      stk = await initiateStkPush({
         amountKes: pkg.amountKes,
         phoneNumber: normalizedPhone,
         reference,
         description: paymentRecord.description || pkg.name,
         feeBearer: 'merchant',
-      });
-
-      const updatedPayment = await attachGatewayTransaction(paymentRecord.id, String(stk.paymentId), stk.rawResponse);
-      if (!updatedPayment) {
-        throw new Error('Payment was initiated but its gateway transaction could not be recorded.');
-      }
-
-      res.status(201).json({
-        payment: toPaymentRecord(updatedPayment),
-        message: `M-Pesa STK push sent to +${normalizedPhone}. Confirm on your handset to receive ${pkg.credits} credits.`,
+        idempotencyKey: paymentRecord.id,
       });
     } catch (gatewayError) {
       const msg = gatewayError instanceof Error ? gatewayError.message : 'SimulinkPay STK Push failed.';
-      await updatePayment(paymentRecord.id, { status: 'failed', metadata: { error: msg } });
+      await updatePayment(paymentRecord.id, { status: 'failed', metadata: { error: msg } }).catch((updateErr) => {
+        console.error('Failed to mark failed payment:', updateErr);
+      });
 
       if (gatewayError instanceof SimulinkPayError) {
-        if (gatewayError.statusCode === 402) {
-          res.status(402).json({ error: msg });
-        } else if (gatewayError.statusCode === 422) {
-          res.status(422).json({ error: msg });
-        } else if (gatewayError.statusCode === 403) {
-          res.status(403).json({ error: msg });
-        } else if (gatewayError.statusCode === 503) {
-          res.status(503).json({ error: msg });
-        } else {
-          res.status(502).json({ error: msg });
-        }
+        const mappedStatus = [402, 403, 422, 503].includes(gatewayError.statusCode)
+          ? gatewayError.statusCode
+          : 502;
+        res.status(mappedStatus).json({ error: msg });
       } else {
         res.status(502).json({ error: msg });
       }
+      return;
     }
+
+    const updatedPayment = await attachGatewayTransaction(
+      paymentRecord.id,
+      String(stk.paymentId),
+      stk.rawResponse
+    );
+    if (!updatedPayment) {
+      res.status(500).json({
+        error: 'STK push was sent, but the transaction record could not be updated. Check your payment history shortly.',
+      });
+      return;
+    }
+
+    res.status(201).json({
+      payment: toPaymentRecord(updatedPayment),
+      message: `M-Pesa STK push sent to +${normalizedPhone}. Confirm on your handset to receive ${pkg.credits} credits.`,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to initiate payment.';
     res.status(500).json({ error: message });
@@ -511,7 +670,7 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
 
     let webhookEvent: SimulinkPayWebhookEvent;
     try {
-      webhookEvent = parseSimulinkPayWebhook(rawBody.toString());
+      webhookEvent = parseSimulinkPayWebhook(rawBody.toString('utf8'));
     } catch {
       res.status(400).json({ error: 'Invalid webhook payload.' });
       return;
@@ -530,6 +689,14 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
 
     if (!storedPayment) {
       res.status(404).json({ error: 'Referenced payment not found.' });
+      return;
+    }
+
+    if (
+      storedPayment.simulinkpay_transaction_id &&
+      storedPayment.simulinkpay_transaction_id !== String(payment.id)
+    ) {
+      res.status(409).json({ error: 'Webhook transaction ID conflicts with stored payment.' });
       return;
     }
 
@@ -555,27 +722,7 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
     }
 
     if (status === 'completed' && result.payment && !result.alreadyProcessed) {
-      try {
-        const { supabaseAdmin } = await import('./src/lib/supabase.ts');
-        const { data: user } = await supabaseAdmin
-          .from('users')
-          .select('email, full_name')
-          .eq('id', result.payment?.user_id)
-          .single();
-
-        if (user?.email) {
-          await sendPaymentReceiptEmail(
-            user.email,
-            user.full_name ?? null,
-            result.payment.description || 'Credit Purchase',
-            result.payment.credits_purchased,
-            result.payment.amount_cents / 100,
-            result.payment.simulinkpay_reference || result.payment.reference
-          );
-        }
-      } catch (emailError) {
-        console.warn('Failed to send payment receipt email:', emailError);
-      }
+      await sendReceiptForCompletedPayment(result.payment);
     }
 
     res.json({ received: true, status: result.payment?.status });
@@ -588,14 +735,18 @@ app.post('/api/payments/callback', async (req: Request, res: Response) => {
 // User profile
 app.patch('/api/user/profile', requireAuth, authenticated(async (req, res) => {
   try {
-    const { fullName } = req.body as { fullName?: string };
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Invalid request body.' });
+      return;
+    }
 
-    if (fullName && (typeof fullName !== 'string' || fullName.trim().length < 2 || fullName.trim().length > 100)) {
+    const { fullName } = req.body as { fullName?: unknown };
+    if (typeof fullName !== 'string' || fullName.trim().length < 2 || fullName.trim().length > 100) {
       res.status(400).json({ error: 'Display name must be between 2 and 100 characters.' });
       return;
     }
 
-    const updated = await updateUserDisplayName(req.user.id, fullName?.trim() || '');
+    const updated = await updateUserDisplayName(req.user.id, fullName.trim());
     if (!updated) {
       res.status(404).json({ error: 'User not found.' });
       return;
@@ -608,13 +759,23 @@ app.patch('/api/user/profile', requireAuth, authenticated(async (req, res) => {
   }
 }));
 
+app.delete('/api/user/account', requireAuth, authenticated(async (req, res) => {
+  try {
+    await deleteAuthUserAccount(req.user.id);
+    res.json({ deleted: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to delete account.';
+    res.status(500).json({ error: message });
+  }
+}));
+
 // Admin: process pending documents (for cron)
 app.post('/api/admin/process-pending', async (req: Request, res: Response) => {
   try {
-    const authHeader = req.header('authorization');
+    const authHeader = req.header('authorization') || '';
     const cronSecret = process.env.CRON_SECRET?.trim();
 
-    if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+    if (!cronSecret || !timingSafeEqualString(authHeader, `Bearer ${cronSecret}`)) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
@@ -627,10 +788,29 @@ app.post('/api/admin/process-pending', async (req: Request, res: Response) => {
   }
 });
 
+// Unknown API routes must return JSON 404 rather than SPA index.html
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use((error: unknown, _req: Request, res: Response, next: (err?: unknown) => void) => {
+  if (error instanceof multer.MulterError) {
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'File exceeds the 50 MB upload limit.' });
+      return;
+    }
+    res.status(400).json({ error: `Upload rejected: ${error.message}` });
+    return;
+  }
+  if (error instanceof SyntaxError && 'body' in error) {
+    res.status(400).json({ error: 'Malformed JSON request body.' });
+    return;
+  }
+  next(error);
+});
+
 // Serve frontend
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
-
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -639,10 +819,21 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(process.cwd(), 'dist');
+    const distPath = path.resolve(import.meta.dirname, 'dist');
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(
+        express.static(distPath, {
+          maxAge: '1y',
+          immutable: true,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('index.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        })
+      );
       app.get('*', (_req: Request, res: Response) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distPath, 'index.html'));
       });
     }
@@ -653,14 +844,21 @@ async function startServer() {
   });
 
   const stopWorker = startDocumentWorker();
+  let shuttingDown = false;
+
   const shutdown = () => {
-    stopWorker();
-    console.log('Stopping ObiReport server.');
-    httpServer.close((error) => {
-      if (error) {
-        console.error('Error while closing the HTTP server:', error);
-        process.exitCode = 1;
-      }
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log('Stopping ObiReport server...');
+
+    void stopWorker().finally(() => {
+      httpServer.close((error) => {
+        if (error) {
+          console.error('Error while closing the HTTP server:', error);
+          process.exitCode = 1;
+        }
+      });
+      httpServer.closeIdleConnections?.();
     });
   };
 

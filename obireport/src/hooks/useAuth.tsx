@@ -74,6 +74,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setProfile(null);
         setStats(DEFAULT_STATS);
+        setIntegrations(DEFAULT_INTEGRATIONS);
+        setAuthError(null);
       }
       setLoading(false);
     });
@@ -95,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setSigningIn(false);
     }
-  }, [syncProfile]);
+  }, []);
 
   const logout = useCallback(async () => {
     await supabaseSignOut();

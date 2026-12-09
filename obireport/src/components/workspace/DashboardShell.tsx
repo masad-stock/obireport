@@ -35,7 +35,7 @@ interface DashboardShellProps {
 }
 
 export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShellProps) {
-  const { profile, stats, integrations, logout, refreshProfile } = useAuth();
+  const { profile, stats, integrations, authError, logout, refreshProfile } = useAuth();
   const [section, setSection] = useState<ActiveSection>('overview');
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -88,17 +88,19 @@ export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShel
     void loadDocuments();
   }, [loadDocuments]);
 
-  // Background refresh when any listed document is currently processing
+  // Background refresh when any listed document is queued or currently processing
+  const hasActiveJobs = documents.some(
+    (d) => d.status === 'processing' || (d.status === 'pending' && d.creditReserved)
+  );
   useEffect(() => {
-    const hasProcessing = documents.some((d) => d.status === 'processing');
-    if (!hasProcessing) return;
+    if (!hasActiveJobs) return;
 
     const timer = window.setInterval(() => {
       void loadDocuments();
       void refreshProfile();
     }, 3500);
     return () => window.clearInterval(timer);
-  }, [documents, loadDocuments, refreshProfile]);
+  }, [hasActiveJobs, loadDocuments, refreshProfile]);
 
   const handleSortChange = (col: 'createdAt' | 'similarityScore' | 'aiScore' | 'filename') => {
     if (sortBy === col) {
@@ -334,6 +336,18 @@ export function DashboardShell({ theme, onToggleTheme, onNotify }: DashboardShel
         </header>
 
         <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-8 max-w-6xl w-full mx-auto space-y-5 sm:space-y-6">
+          {authError && (
+            <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-4 flex items-center justify-between gap-4 text-sm text-red-800 dark:text-red-300" role="alert">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={() => void refreshProfile()}
+                className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 text-xs font-semibold hover:bg-red-100 dark:hover:bg-red-900/40 shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {selectedDocumentId ? (
             <DocumentDetailView
               documentId={selectedDocumentId}

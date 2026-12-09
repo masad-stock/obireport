@@ -53,6 +53,7 @@ export interface DocumentSummary {
   fileType: string;
   wordCount: number;
   status: DocumentStatus;
+  creditReserved: boolean;
   engine: string;
   similarityScore: string | null;
   aiScore: string | null;

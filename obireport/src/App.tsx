@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from './pages/auth/AuthPages';
 import { AuthCallback } from './pages/AuthCallback';
+import { LegalPage } from './pages/LegalPage';
 import type { ToastItem } from './types';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -65,8 +66,10 @@ function AppContent() {
         <Route path="/login" element={<PublicRoute><LoginPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><RegisterPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
         <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
-        <Route path="/reset-password" element={<PublicRoute><ResetPasswordPage theme={theme} onToggleTheme={toggleTheme} /></PublicRoute>} />
+        <Route path="/reset-password" element={<ResetPasswordPage theme={theme} onToggleTheme={toggleTheme} />} />
         <Route path="/auth/callback" element={<AuthCallback />} />
+        <Route path="/privacy" element={<LegalPage kind="privacy" theme={theme} onToggleTheme={toggleTheme} />} />
+        <Route path="/terms" element={<LegalPage kind="terms" theme={theme} onToggleTheme={toggleTheme} />} />
         <Route
           path="/dashboard/*"
           element={

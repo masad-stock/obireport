@@ -27,6 +27,7 @@ export function toDocumentSummary(document: DocumentRecord): DocumentSummary {
     fileType: document.file_type,
     wordCount: document.word_count,
     status: document.status,
+    creditReserved: Boolean(document.credit_reserved),
     engine: document.engine || '',
     similarityScore: document.similarity_score === null ? null : String(document.similarity_score),
     aiScore: document.ai_score === null ? null : String(document.ai_score),

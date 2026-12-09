@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
-import { LogOut, Moon, Sun } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { LogOut, Moon, Sun, Trash2 } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
-import { updateProfileName } from '../../services/api';
+import { deleteAccount, updateProfileName } from '../../services/api';
 import type { IntegrationsStatus, UserProfile } from '../../types';
 import { formatShortDate } from '../../utils/formatters';
 
@@ -26,6 +26,14 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (profile?.fullName !== undefined && profile?.fullName !== null) {
+      setFullName(profile.fullName);
+    }
+  }, [profile?.fullName]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -43,6 +51,29 @@ export function SettingsView({
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await deleteAccount();
+      onNotify({
+        type: 'success',
+        title: 'Account deleted',
+        description: 'Your profile, reports, payments, and stored documents were deleted.',
+      });
+      await onLogout();
+    } catch (err) {
+      onNotify({
+        type: 'error',
+        title: 'Could not delete account',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
     }
   };
 
@@ -106,6 +137,49 @@ export function SettingsView({
             </button>
           </div>
         </form>
+      </div>
+
+      <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-red-700 dark:text-red-400">
+              Delete Account
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Permanently remove your profile, reports, payment history, and uploaded documents.
+              This action cannot be undone.
+            </p>
+          </div>
+          {!confirmDelete ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-red-300 dark:border-red-900/70 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+            >
+              <Trash2 className="w-4 h-4" />
+              Delete account
+            </button>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                disabled={deleting}
+                className="min-h-[44px] px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteAccount()}
+                disabled={deleting}
+                className="min-h-[44px] px-4 py-2.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-medium disabled:opacity-60"
+              >
+                {deleting ? 'Deleting...' : 'Permanently delete'}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

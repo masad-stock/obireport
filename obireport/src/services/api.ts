@@ -53,6 +53,10 @@ export async function updateProfileName(fullName: string): Promise<{ user: UserP
   });
 }
 
+export async function deleteAccount(): Promise<{ deleted: boolean }> {
+  return requestJson('/api/user/account', { method: 'DELETE' });
+}
+
 export interface DocumentQueryParams {
   page?: number;
   limit?: number;
@@ -204,6 +208,13 @@ export async function fetchPaymentPackages(): Promise<{
 
 export async function fetchPaymentHistory(): Promise<{ payments: PaymentRecord[] }> {
   return requestJson('/api/payments/history');
+}
+
+export async function reconcilePendingPayments(): Promise<{
+  payments: PaymentRecord[];
+  updatedCount: number;
+}> {
+  return requestJson('/api/payments/reconcile-pending', { method: 'POST' });
 }
 
 export async function fetchCreditBalance(): Promise<{ credits: number }> {

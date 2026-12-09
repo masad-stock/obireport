@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Info, Smartphone } from 'lucide-react';
 import {
   fetchPaymentHistory,
   fetchPaymentPackages,
   initiateStkPayment,
+  reconcilePendingPayments,
 } from '../../services/api';
 import type { CreditPackage, PaymentRecord } from '../../types';
 import { formatDateTime, formatKes } from '../../utils/formatters';
@@ -29,33 +30,53 @@ export function BillingView({
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadBilling = async () => {
-    setLoading(true);
+  const loadBilling = useCallback(async (options?: { silent?: boolean; reconcile?: boolean }) => {
+    const silent = options?.silent ?? false;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const [pkgRes, histRes] = await Promise.all([
         fetchPaymentPackages(),
-        fetchPaymentHistory(),
+        options?.reconcile ? reconcilePendingPayments() : fetchPaymentHistory(),
       ]);
       setPackages(pkgRes.packages);
       setGatewayReady(pkgRes.simulinkpayConfigured);
       setPayments(histRes.payments);
-      if (pkgRes.packages.length > 0 && !pkgRes.packages.some((p) => p.id === selectedPkgId)) {
-        setSelectedPkgId(pkgRes.packages[0].id);
-      }
+      setSelectedPkgId((prev) =>
+        pkgRes.packages.length > 0 && !pkgRes.packages.some((p) => p.id === prev)
+          ? pkgRes.packages[0].id
+          : prev
+      );
     } catch (err) {
-      onNotify({
-        type: 'error',
-        title: 'Failed to load billing details',
-        description: err instanceof Error ? err.message : undefined,
-      });
+      if (!silent) {
+        onNotify({
+          type: 'error',
+          title: 'Failed to load billing details',
+          description: err instanceof Error ? err.message : undefined,
+        });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
-  };
+  }, [onNotify]);
 
   useEffect(() => {
     void loadBilling();
-  }, []);
+  }, [loadBilling]);
+
+  const hasPendingPayments = payments.some((payment) => payment.status === 'pending');
+
+  useEffect(() => {
+    if (!hasPendingPayments) return;
+    const timer = window.setInterval(() => {
+      void loadBilling({ silent: true, reconcile: true });
+      void onRefreshProfile();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingPayments, loadBilling, onRefreshProfile]);
 
   const selectedPackage = packages.find((p) => p.id === selectedPkgId);
 

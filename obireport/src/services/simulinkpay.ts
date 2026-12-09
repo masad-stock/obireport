@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { timingSafeEqualHex } from '../utils/security.ts';
 
 const SIMULINKPAY_BASE_URL = 'https://simulinkpay.co.ke/api/v1';
+const SIMULINKPAY_TIMEOUT_MS = 15_000;
 
 export interface CreditPackage {
   id: string;
@@ -152,6 +154,7 @@ async function simulinkPayFetch<T>(
   const response = await fetch(url, {
     ...options,
     headers,
+    signal: options.signal ?? AbortSignal.timeout(SIMULINKPAY_TIMEOUT_MS),
   });
 
   const rawText = await response.text();
@@ -167,13 +170,12 @@ async function simulinkPayFetch<T>(
     const errorMessage = (payload.error as { message?: string })?.message;
     const errorParam = (payload.error as { param?: string })?.param;
 
-    const error = new SimulinkPayError(
+    throw new SimulinkPayError(
       errorMessage || `SimulinkPay API error: ${response.status}`,
       response.status,
       errorType,
       errorParam
     );
-    throw error;
   }
 
   return payload as T;
@@ -222,9 +224,10 @@ export async function initiateStkPush(params: {
   reference: string;
   description: string;
   feeBearer?: 'merchant' | 'payer' | 'shared';
+  idempotencyKey?: string;
 }): Promise<StkPushResult> {
   const { receivingAccountId } = getConfig();
-  const idempotencyKey = uuidv4();
+  const idempotencyKey = params.idempotencyKey || uuidv4();
 
   const body = {
     receiving_account_id: receivingAccountId,
@@ -252,29 +255,24 @@ export async function initiateStkPush(params: {
 }
 
 export async function getPaymentStatus(paymentId: number): Promise<SimulinkPayPaymentResponse> {
+  if (!Number.isSafeInteger(paymentId) || paymentId <= 0) {
+    throw new Error('Invalid SimulinkPay payment ID');
+  }
   return simulinkPayFetch<SimulinkPayPaymentResponse>(`/payments/${paymentId}`);
 }
 
 export function verifySimulinkPayWebhookSignature(
   rawBody: Buffer | string,
-  signatureHeader: string | undefined
+  signatureHeader: string | undefined,
+  secretOverride?: string
 ): boolean {
-  const { webhookSecret } = getConfig();
+  const webhookSecret = secretOverride?.trim() || getConfig().webhookSecret;
   if (!webhookSecret || !signatureHeader) {
     return false;
   }
 
   const expectedHex = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-  const providedHex = signatureHeader.replace(/^sha256=/i, '').trim();
-
-  const expectedBuf = Buffer.from(expectedHex, 'utf8');
-  const providedBuf = Buffer.from(providedHex, 'utf8');
-
-  if (expectedBuf.length !== providedBuf.length) {
-    return false;
-  }
-
-  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+  return timingSafeEqualHex(expectedHex, signatureHeader);
 }
 
 export interface SimulinkPayWebhookEvent {
@@ -283,7 +281,71 @@ export interface SimulinkPayWebhookEvent {
   payment: SimulinkPayPaymentResponse;
 }
 
+const VALID_EVENT_TYPES = new Set(['payment.succeeded', 'payment.failed', 'payment.pending']);
+const VALID_PAYMENT_STATUSES = new Set(['pending', 'succeeded', 'failed']);
+
 export function parseSimulinkPayWebhook(body: string): SimulinkPayWebhookEvent {
-  const parsed = JSON.parse(body) as SimulinkPayWebhookEvent;
-  return parsed;
+  const parsed = JSON.parse(body) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Webhook payload must be a JSON object.');
+  }
+
+  const eventType = parsed.type;
+  if (typeof eventType !== 'string' || !VALID_EVENT_TYPES.has(eventType)) {
+    throw new Error('Unsupported or missing webhook event type.');
+  }
+
+  const payment = parsed.payment as Record<string, unknown> | undefined;
+  if (!payment || typeof payment !== 'object' || Array.isArray(payment)) {
+    throw new Error('Webhook payload is missing payment object.');
+  }
+
+  const paymentId = Number(payment.id);
+  if (!Number.isFinite(paymentId) || paymentId <= 0) {
+    throw new Error('Webhook payment.id is invalid.');
+  }
+
+  const amount = Number(payment.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Webhook payment.amount is invalid.');
+  }
+
+  if (typeof payment.currency !== 'string' || !payment.currency.trim()) {
+    throw new Error('Webhook payment.currency is invalid.');
+  }
+
+  if (payment.status !== undefined) {
+    if (typeof payment.status !== 'string' || !VALID_PAYMENT_STATUSES.has(payment.status)) {
+      throw new Error('Webhook payment.status is invalid.');
+    }
+    if (
+      (eventType === 'payment.succeeded' && payment.status !== 'succeeded') ||
+      (eventType === 'payment.failed' && payment.status !== 'failed') ||
+      (eventType === 'payment.pending' && payment.status !== 'pending')
+    ) {
+      throw new Error('Webhook event type does not match payment.status.');
+    }
+  }
+
+  if (payment.reference !== undefined && payment.reference !== null && typeof payment.reference !== 'string') {
+    throw new Error('Webhook payment.reference is invalid.');
+  }
+
+  if (
+    payment.receipt_number !== undefined &&
+    payment.receipt_number !== null &&
+    typeof payment.receipt_number !== 'string'
+  ) {
+    throw new Error('Webhook payment.receipt_number is invalid.');
+  }
+
+  return parsed as unknown as SimulinkPayWebhookEvent;
+}
+
+export function mapGatewayStatus(
+  status: SimulinkPayPaymentResponse['status']
+): 'pending' | 'completed' | 'failed' {
+  if (status === 'succeeded') return 'completed';
+  if (status === 'failed') return 'failed';
+  return 'pending';
 }

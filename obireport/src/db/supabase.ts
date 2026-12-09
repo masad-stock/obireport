@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../lib/supabase.ts';
+import { isValidIsoDateOnly } from '../utils/security.ts';
 import type { DocumentRecord, PaymentRecord, UserRecord } from './types.ts';
 
 export interface CreateDocumentData {
@@ -121,16 +122,18 @@ export async function listDocuments(
     .select('*', { count: 'exact' })
     .eq('user_id', userId);
 
-  if (status && status !== 'all') {
+  const ALLOWED_STATUSES = new Set(['pending', 'processing', 'completed', 'failed']);
+  if (status && status !== 'all' && ALLOWED_STATUSES.has(status)) {
     query = query.eq('status', status);
   }
   if (search?.trim()) {
-    query = query.ilike('filename', `%${search.trim()}%`);
+    const escapedSearch = search.trim().slice(0, 120).replace(/[\\%_]/g, '\\$&');
+    query = query.ilike('filename', `%${escapedSearch}%`);
   }
-  if (dateFrom) {
+  if (dateFrom && isValidIsoDateOnly(dateFrom)) {
     query = query.gte('created_at', `${dateFrom}T00:00:00.000Z`);
   }
-  if (dateTo) {
+  if (dateTo && isValidIsoDateOnly(dateTo)) {
     query = query.lte('created_at', `${dateTo}T23:59:59.999Z`);
   }
   if (scoreRange === 'low') {
@@ -306,6 +309,37 @@ export async function listPayments(userId: string, limit = 50): Promise<PaymentR
     databaseError('Failed to list payments', error);
   }
   return (data || []) as PaymentRecord[];
+}
+
+export async function listPendingPaymentsWithGatewayId(userId: string, limit = 10): Promise<PaymentRecord[]> {
+  const { data, error } = await supabaseAdmin
+    .from('payments')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('status', 'pending')
+    .not('simulinkpay_transaction_id', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    databaseError('Failed to list pending payments', error);
+  }
+  return (data || []) as PaymentRecord[];
+}
+
+export async function getUserEmailAndName(
+  userId: string
+): Promise<{ email: string; full_name: string | null } | null> {
+  const { data, error } = await supabaseAdmin
+    .from('users')
+    .select('email, full_name')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    databaseError('Failed to look up user email', error);
+  }
+  return data as { email: string; full_name: string | null } | null;
 }
 
 export async function getUserCredits(userId: string): Promise<number> {

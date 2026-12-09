@@ -192,8 +192,8 @@ BEGIN
     )
     ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email,
-        full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
-        avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
+        full_name = COALESCE(NULLIF(BTRIM(public.users.full_name), ''), EXCLUDED.full_name),
+        avatar_url = COALESCE(NULLIF(BTRIM(public.users.avatar_url), ''), EXCLUDED.avatar_url),
         provider = EXCLUDED.provider,
         email_verified = EXCLUDED.email_verified,
         updated_at = NOW();

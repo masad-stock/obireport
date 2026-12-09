@@ -1,12 +1,15 @@
-import crypto from 'node:crypto';
-import path from 'node:path';
 import mammoth from 'mammoth';
 import { extractText as extractPdfText } from 'unpdf';
 import { uploadFile, deleteFile, downloadFile, buildStorageKey } from './storage.ts';
+import {
+  detectDocumentType,
+  DocumentValidationError,
+  sanitizeFilename,
+  validateDocumentSignature,
+} from './documentFormats.ts';
 
 export const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
-
-const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx', '.txt']);
+const MAX_SCANNED_PDF_BYTES = 20 * 1024 * 1024; // 20 MB inline limit for OCR fallback
 
 const CONTENT_TYPE_MAP: Record<string, string> = {
   pdf: 'application/pdf',
@@ -22,39 +25,6 @@ export interface ExtractedDocument {
   wordCount: number;
 }
 
-export function sanitizeFilename(rawName: string): string {
-  const base = path.basename(rawName || 'document.txt').replace(/[^\w.\-() ]+/g, '_').trim();
-  return base.slice(0, 180) || 'document.txt';
-}
-
-export function detectDocumentType(filename: string, mimetype: string): 'pdf' | 'docx' | 'txt' | null {
-  const ext = path.extname(filename).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.has(ext)) {
-    return null;
-  }
-
-  if (ext === '.pdf' && (mimetype === 'application/pdf' || mimetype === 'application/octet-stream')) {
-    return 'pdf';
-  }
-  if (
-    ext === '.docx' &&
-    (mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-      mimetype === 'application/zip' ||
-      mimetype === 'application/octet-stream')
-  ) {
-    return 'docx';
-  }
-  if (ext === '.txt' && (mimetype.startsWith('text/') || mimetype === 'application/octet-stream')) {
-    return 'txt';
-  }
-
-  if (!mimetype) {
-    return ext.slice(1) as 'pdf' | 'docx' | 'txt';
-  }
-
-  return null;
-}
-
 export async function saveAndExtractDocument(params: {
   userId: string;
   originalName: string;
@@ -65,15 +35,22 @@ export async function saveAndExtractDocument(params: {
   const fileType = detectDocumentType(safeOriginalName, params.mimetype);
 
   if (!fileType) {
-    throw new Error('Unsupported file format. Please upload a PDF, DOCX, or TXT document.');
+    throw new DocumentValidationError(
+      'Unsupported file format. Please upload a PDF, DOCX, or TXT document.'
+    );
   }
 
   if (params.buffer.length === 0) {
-    throw new Error('Uploaded file is empty.');
+    throw new DocumentValidationError('Uploaded file is empty.');
   }
 
   if (params.buffer.length > MAX_FILE_SIZE_BYTES) {
-    throw new Error('File exceeds the 50 MB size limit.');
+    throw new DocumentValidationError('File exceeds the 50 MB size limit.');
+  }
+
+  const signature = validateDocumentSignature(fileType, params.buffer);
+  if (!signature.valid) {
+    throw new DocumentValidationError(signature.reason || 'Invalid file contents.');
   }
 
   let extractedText = '';
@@ -89,6 +66,9 @@ export async function saveAndExtractDocument(params: {
     }
   } catch (err) {
     console.warn(`Text extraction warning for ${fileType}:`, err);
+    if (fileType === 'docx') {
+      throw new DocumentValidationError('Could not read DOCX contents. Ensure the file is not corrupted or password-protected.');
+    }
     extractedText = '';
   }
 
@@ -96,7 +76,13 @@ export async function saveAndExtractDocument(params: {
   const wordCount = normalized ? normalized.split(/\s+/).filter(Boolean).length : 0;
 
   if ((fileType === 'docx' || fileType === 'txt') && wordCount === 0) {
-    throw new Error('No readable text found in the uploaded document.');
+    throw new DocumentValidationError('No readable text found in the uploaded document.');
+  }
+
+  if (fileType === 'pdf' && wordCount === 0 && params.buffer.length > MAX_SCANNED_PDF_BYTES) {
+    throw new DocumentValidationError(
+      'Scanned PDFs without selectable text must be 20 MB or smaller.'
+    );
   }
 
   const storageKey = buildStorageKey(params.userId, fileType);

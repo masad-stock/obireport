@@ -63,3 +63,46 @@ export async function syncAuthUserProfile(user: SupabaseAuthUser): Promise<UserR
 
   return data as UserRecord;
 }
+
+export async function deleteAuthUserAccount(userId: string): Promise<void> {
+  const bucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'documents';
+  const batchSize = 1000;
+  let offset = 0;
+
+  while (true) {
+    const { data: objects, error: listError } = await supabaseAdmin.storage
+      .from(bucket)
+      .list(userId, { limit: batchSize, offset });
+
+    if (listError) {
+      throw new Error(`Failed to prepare account file deletion: ${listError.message}`);
+    }
+
+    if (!objects || objects.length === 0) {
+      break;
+    }
+
+    const objectPaths = objects
+      .filter((object) => Boolean(object.name) && object.id !== null)
+      .map((object) => `${userId}/${object.name}`);
+
+    if (objectPaths.length > 0) {
+      const { error: removeError } = await supabaseAdmin.storage
+        .from(bucket)
+        .remove(objectPaths);
+      if (removeError) {
+        throw new Error(`Failed to delete account files: ${removeError.message}`);
+      }
+    }
+
+    if (objects.length < batchSize) {
+      break;
+    }
+    offset += batchSize;
+  }
+
+  const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (error) {
+    throw new Error(`Failed to delete account: ${error.message}`);
+  }
+}

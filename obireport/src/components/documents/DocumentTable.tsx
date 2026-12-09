@@ -100,14 +100,17 @@ export function DocumentTable({
     }
   };
 
-  const renderStatusText = (status: string) => {
-    if (status === 'completed') {
+  const renderStatusText = (doc: { status: string; creditReserved: boolean }) => {
+    if (doc.status === 'completed') {
       return <span className="font-medium text-emerald-700 dark:text-emerald-400">Completed</span>;
     }
-    if (status === 'processing') {
+    if (doc.status === 'processing') {
       return <span className="font-medium text-blue-700 dark:text-blue-400">Processing</span>;
     }
-    if (status === 'failed') {
+    if (doc.status === 'pending' && doc.creditReserved) {
+      return <span className="font-medium text-blue-700 dark:text-blue-400">Queued</span>;
+    }
+    if (doc.status === 'failed') {
       return <span className="font-medium text-red-700 dark:text-red-400">Failed</span>;
     }
     return <span className="font-medium text-slate-600 dark:text-slate-400">Pending</span>;
@@ -272,7 +275,7 @@ export function DocumentTable({
                 </button>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>{renderStatusText(doc.status)}</span>
+                  <span>{renderStatusText(doc)}</span>
                   <div className="flex items-center gap-4 font-mono tabular-nums">
                     <span>
                       Sim:{' '}
@@ -318,7 +321,7 @@ export function DocumentTable({
                       <span>Report</span>
                     </button>
 
-                    {(doc.status === 'pending' || doc.status === 'failed') && (
+                    {((doc.status === 'pending' && !doc.creditReserved) || doc.status === 'failed') && (
                       <button
                         type="button"
                         onClick={() => onProcessDocument(doc.id)}
@@ -340,14 +343,16 @@ export function DocumentTable({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(doc.id)}
-                      aria-label={`Delete ${doc.filename}`}
-                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-700 dark:text-slate-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {doc.status !== 'processing' && !doc.creditReserved && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(doc.id)}
+                        aria-label={`Delete ${doc.filename}`}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-700 dark:text-slate-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -479,7 +484,7 @@ export function DocumentTable({
                     </td>
 
                     <td className="py-2.5 px-4 text-xs whitespace-nowrap">
-                      {renderStatusText(doc.status)}
+                      {renderStatusText(doc)}
                     </td>
 
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
@@ -551,7 +556,7 @@ export function DocumentTable({
                             <Eye className="w-4 h-4" />
                           </button>
 
-                          {(doc.status === 'pending' || doc.status === 'failed') && (
+                          {((doc.status === 'pending' && !doc.creditReserved) || doc.status === 'failed') && (
                             <button
                               type="button"
                               onClick={() => onProcessDocument(doc.id)}
@@ -575,15 +580,17 @@ export function DocumentTable({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(doc.id)}
-                            title="Delete document"
-                            aria-label={`Delete ${doc.filename}`}
-                            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-500 hover:text-red-700 dark:text-slate-400 dark:hover:text-red-400 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {doc.status !== 'processing' && !doc.creditReserved && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(doc.id)}
+                              title="Delete document"
+                              aria-label={`Delete ${doc.filename}`}
+                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded hover:bg-red-100 dark:hover:bg-red-950/60 text-slate-500 hover:text-red-700 dark:text-slate-400 dark:hover:text-red-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       )}
                     </td>

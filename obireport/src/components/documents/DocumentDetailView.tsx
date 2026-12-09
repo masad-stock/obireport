@@ -64,14 +64,17 @@ export function DocumentDetailView({
     void loadDetail();
   }, [documentId]);
 
-  // Poll automatically while document is processing
+  const isQueuedOrProcessing =
+    Boolean(doc && (doc.status === 'processing' || (doc.status === 'pending' && doc.creditReserved)));
+
+  // Poll automatically while document is queued or processing
   useEffect(() => {
-    if (!doc || doc.status !== 'processing') return;
+    if (!doc || !isQueuedOrProcessing) return;
 
     const timer = window.setInterval(async () => {
       try {
         const statusData = await pollDocumentStatus(doc.id);
-        if (statusData.status !== 'processing') {
+        if (statusData.status === 'completed' || statusData.status === 'failed') {
           await loadDetail();
         }
       } catch {
@@ -80,7 +83,7 @@ export function DocumentDetailView({
     }, 2500);
 
     return () => window.clearInterval(timer);
-  }, [doc?.id, doc?.status]);
+  }, [doc?.id, isQueuedOrProcessing]);
 
   const handleExport = async () => {
     if (!doc || exporting) return;
@@ -172,7 +175,7 @@ export function DocumentDetailView({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 shrink-0">
-          {(doc.status === 'pending' || doc.status === 'failed') &&
+          {((doc.status === 'pending' && !doc.creditReserved) || doc.status === 'failed') &&
             (credits > 0 ? (
               <button
                 type="button"
@@ -207,7 +210,7 @@ export function DocumentDetailView({
             </button>
           )}
 
-          {doc.turnitinReportUrl && (
+          {doc.turnitinReportUrl && doc.turnitinReportUrl.startsWith('https://') && (
             <a
               href={doc.turnitinReportUrl}
               target="_blank"
@@ -219,43 +222,44 @@ export function DocumentDetailView({
             </a>
           )}
 
-          {confirmDelete ? (
-            <div className="flex items-center gap-2">
+          {!isQueuedOrProcessing &&
+            (confirmDelete ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onDelete(doc.id)}
+                  className="flex-1 min-h-[44px] px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() => void onDelete(doc.id)}
-                className="flex-1 min-h-[44px] px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                onClick={() => setConfirmDelete(true)}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-red-300 dark:hover:border-red-900 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Confirm Delete
+                <Trash2 className="w-4 h-4" />
+                <span>Delete</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-red-300 dark:hover:border-red-900 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Delete</span>
-            </button>
-          )}
+            ))}
         </div>
       </div>
 
       {/* Processing / Pending / Failed States */}
-      {doc.status === 'processing' && (
+      {(doc.status === 'processing' || (doc.status === 'pending' && doc.creditReserved)) && (
         <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-6 flex items-center gap-4">
           <Loader2 className="w-6 h-6 text-blue-700 dark:text-blue-400 animate-spin shrink-0" />
           <div>
             <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Verification in progress
+              {doc.status === 'processing' ? 'Verification in progress' : 'Queued for verification'}
             </p>
             <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
               Analyzing citation overlap, stylometric burstiness, and passage originality. This view
@@ -276,10 +280,10 @@ export function DocumentDetailView({
         </div>
       )}
 
-      {doc.status === 'pending' && (
+      {doc.status === 'pending' && !doc.creditReserved && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
           <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Queued for verification
+            Ready for verification
           </p>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             Text extraction is complete ({doc.wordCount.toLocaleString()} words). Click{' '}

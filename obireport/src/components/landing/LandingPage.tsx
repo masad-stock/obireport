@@ -88,30 +88,30 @@ export function LandingPage({
             aria-label="Primary"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
-            <Link
-              to="#workflow"
+            <a
+              href="#workflow"
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               How It Works
-            </Link>
-            <Link
-              to="#scoring"
+            </a>
+            <a
+              href="#scoring"
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Scoring
-            </Link>
-            <Link
-              to="#pricing"
+            </a>
+            <a
+              href="#pricing"
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Pricing
-            </Link>
-            <Link
-              to="#security"
+            </a>
+            <a
+              href="#security"
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Privacy
-            </Link>
+            </a>
           </nav>
 
           <div className="shrink-0 flex items-center gap-3">
@@ -157,12 +157,12 @@ export function LandingPage({
                     <span>Check Your Paper Now</span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
-                  <Link
-                    to="#pricing"
+                  <a
+                    href="#pricing"
                     className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white border border-slate-200 dark:border-slate-800 sm:border-transparent rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     See KES Rates
-                  </Link>
+                  </a>
                 </div>
               </div>
 
@@ -442,7 +442,7 @@ export function LandingPage({
 
                   <Link
                     to="/register"
-                    className={`mt-7 w-full min-h-[48px] py-2.5 px-4 rounded-lg text-sm font-medium transition-colors cursor-pointer ${tier.buttonClass}`}
+                    className={`mt-7 w-full min-h-[48px] inline-flex items-center justify-center text-center py-2.5 px-4 rounded-lg text-sm font-medium transition-colors cursor-pointer ${tier.buttonClass}`}
                   >
                     Get Started with M-Pesa
                   </Link>
@@ -479,23 +479,27 @@ export function LandingPage({
       <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-6">
         <div className="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <span>ObiReport · Similarity & AI Verification for Students</span>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Light Mode</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Dark Mode</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-4">
+            <Link to="/privacy" className="hover:text-slate-900 dark:hover:text-white">Privacy</Link>
+            <Link to="/terms" className="hover:text-slate-900 dark:hover:text-white">Terms</Link>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Light Mode</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Dark Mode</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </footer>
     </div>
