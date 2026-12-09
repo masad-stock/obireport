@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  exportDabluesReport,
   exportDocumentPdf,
   fetchDocumentDetail,
   pollDocumentStatus,
@@ -45,6 +46,7 @@ export function DocumentDetailView({
   const [showExtractedText, setShowExtractedText] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportingDabluesReport, setExportingDabluesReport] = useState<'similarity' | 'ai' | null>(null);
 
   const loadDetail = async () => {
     try {
@@ -99,6 +101,23 @@ export function DocumentDetailView({
       });
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleDabluesReportExport = async (type: 'similarity' | 'ai') => {
+    if (!doc || exportingDabluesReport) return;
+    setExportingDabluesReport(type);
+    try {
+      await exportDabluesReport(doc.id, doc.filename, type);
+      onNotify({ type: 'success', title: 'Dablues report downloaded' });
+    } catch (err) {
+      onNotify({
+        type: 'error',
+        title: 'Dablues report download failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setExportingDabluesReport(null);
     }
   };
 
@@ -208,6 +227,29 @@ export function DocumentDetailView({
               <Download className="w-4 h-4" />
               <span>{exporting ? 'Generating PDF...' : 'Export PDF'}</span>
             </button>
+          )}
+
+          {doc.status === 'completed' && doc.turnitinSubmissionId && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleDabluesReportExport('similarity')}
+                disabled={exportingDabluesReport !== null}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                <span>{exportingDabluesReport === 'similarity' ? 'Downloading...' : 'Dablues Similarity PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDabluesReportExport('ai')}
+                disabled={exportingDabluesReport !== null}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                <span>{exportingDabluesReport === 'ai' ? 'Downloading...' : 'Dablues AI PDF'}</span>
+              </button>
+            </>
           )}
 
           {doc.turnitinReportUrl && doc.turnitinReportUrl.startsWith('https://') && (

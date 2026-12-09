@@ -151,15 +151,37 @@ function responseError(response: Response, body: unknown): DabluesApiError {
 }
 
 function submissionFrom(value: unknown): DabluesSubmission {
-  if (
-    !isRecord(value) ||
-    typeof value.id !== 'string' ||
-    typeof value.reference !== 'string' ||
-    typeof value.status !== 'string'
-  ) {
-    throw new Error('Dablues API returned an invalid submission.');
+  let candidate = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!isRecord(candidate)) break;
+    const current = candidate;
+    if (
+      typeof current.id === 'string' &&
+      typeof current.reference === 'string' &&
+      typeof current.status === 'string'
+    ) {
+      break;
+    }
+
+    const wrapper = ['submission', 'data', 'result'].find((key) => isRecord(current[key]));
+    if (!wrapper) {
+      break;
+    }
+    candidate = current[wrapper];
   }
-  return value as DabluesSubmission;
+
+  if (
+    !isRecord(candidate) ||
+    typeof candidate.id !== 'string' ||
+    typeof candidate.reference !== 'string' ||
+    typeof candidate.status !== 'string'
+  ) {
+    const receivedFields = isRecord(candidate) ? Object.keys(candidate).slice(0, 12).join(', ') : '';
+    throw new Error(
+      `Dablues API returned an invalid submission (expected id, reference, status; received fields: ${receivedFields || 'none'}).`
+    );
+  }
+  return candidate as DabluesSubmission;
 }
 
 function submissionListFrom(value: unknown): DabluesSubmission[] {

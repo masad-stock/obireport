@@ -28,6 +28,7 @@ import { toDocumentDetail, toDocumentSummary, toPaymentRecord, toUserProfile } f
 import { authenticated, requireAuth } from './src/middleware/auth.ts';
 import { sendPaymentReceiptEmail } from './src/services/email.ts';
 import { isDabluesReportsConfigured } from './src/services/analyzer.ts';
+import { DabluesReportsClient } from './src/services/dabluesReports.ts';
 import { DocumentValidationError } from './src/services/documentFormats.ts';
 import {
   deleteStoredFile,
@@ -351,6 +352,40 @@ app.get('/api/documents/:id/export', requireAuth, authenticated(async (req, res)
     res.send(pdfBuffer);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to export PDF.';
+    res.status(500).json({ error: message });
+  }
+}));
+
+app.get('/api/documents/:id/dablues-reports/:type', requireAuth, authenticated(async (req, res) => {
+  try {
+    const { id, type } = req.params;
+    if (!UUID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+    if (type !== 'similarity' && type !== 'ai') {
+      res.status(400).json({ error: 'Invalid Dablues report type.' });
+      return;
+    }
+
+    const doc = await getDocumentById(id, req.user.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    if (doc.status !== 'completed' || !doc.turnitin_submission_id) {
+      res.status(409).json({ error: 'Dablues reports are not available for this document.' });
+      return;
+    }
+
+    const report = await new DabluesReportsClient().getReport(doc.turnitin_submission_id, type);
+    const filename = sanitizeContentDispositionFilename(doc.filename);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}_Dablues_${type}.pdf"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(report);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to download the Dablues report.';
     res.status(500).json({ error: message });
   }
 }));

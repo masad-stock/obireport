@@ -152,6 +152,47 @@ test('generates a stable UUID idempotency key from the client reference', async 
   assert.equal(keys[1], keys[0]);
 });
 
+test('accepts submission responses wrapped in data and submission envelopes', async () => {
+  const client = new DabluesReportsClient({
+    apiKey: 'test-key',
+    fetchImpl: async () => jsonResponse({
+      status: 'success',
+      data: {
+        submission: {
+          id: 'sub-wrapped',
+          reference: 'wrapped-reference',
+          status: 'processing',
+        },
+      },
+    }, 202),
+  });
+
+  const result = await client.submit({
+    fileName: 'paper.pdf',
+    file: new Uint8Array([1]),
+    reference: 'wrapped-reference',
+  });
+
+  assert.equal(result.id, 'sub-wrapped');
+  assert.equal(result.status, 'processing');
+});
+
+test('reports received fields when a submission response has an unexpected shape', async () => {
+  const client = new DabluesReportsClient({
+    apiKey: 'test-key',
+    fetchImpl: async () => jsonResponse({ data: { message: 'accepted' } }, 202),
+  });
+
+  await assert.rejects(
+    client.submit({
+      fileName: 'paper.pdf',
+      file: new Uint8Array([1]),
+      reference: 'unexpected-reference',
+    }),
+    /received fields: message/
+  );
+});
+
 test('submitAndAwaitReport polls to completion and downloads the PDF reports', async () => {
   const requests: string[] = [];
   const delays: number[] = [];

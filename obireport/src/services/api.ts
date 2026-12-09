@@ -210,6 +210,33 @@ export async function exportDocumentPdf(documentId: string, filename: string): P
   URL.revokeObjectURL(objectUrl);
 }
 
+export async function exportDabluesReport(
+  documentId: string,
+  filename: string,
+  type: 'similarity' | 'ai'
+): Promise<void> {
+  const authHeaders = await getBearerHeaders();
+  const response = await fetch(`/api/documents/${documentId}/dablues-reports/${type}`, {
+    headers: authHeaders,
+  });
+
+  if (!response.ok) {
+    const errData = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || `Failed to download the Dablues ${type} report.`);
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  const cleanName = filename.replace(/\.[^.]+$/, '').replace(/[^\w\-]+/g, '_');
+  anchor.href = objectUrl;
+  anchor.download = `${cleanName}_Dablues_${type}.pdf`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
 export async function fetchPaymentPackages(): Promise<{
   packages: CreditPackage[];
   simulinkpayConfigured: boolean;
