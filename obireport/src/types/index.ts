@@ -89,6 +89,11 @@ export interface CreditPackage {
   features: string[];
 }
 
+export interface CustomCreditPricing {
+  pricePerCreditKes: number;
+  maxCredits: number;
+}
+
 export interface PaymentRecord {
   id: string;
   userId: string;

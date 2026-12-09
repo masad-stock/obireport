@@ -2,11 +2,25 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import {
+  CUSTOM_CREDIT_PRICE_KES,
+  MAX_CUSTOM_CREDITS,
+  getCustomCreditAmountKes,
+  isValidCustomCreditCount,
   mapGatewayStatus,
   normalizeKenyanPhone,
   parseSimulinkPayWebhook,
   verifySimulinkPayWebhookSignature,
 } from './simulinkpay.ts';
+
+test('custom credit pricing is bounded by the maximum payment amount', () => {
+  assert.equal(getCustomCreditAmountKes(3), 3 * CUSTOM_CREDIT_PRICE_KES);
+  assert.equal(isValidCustomCreditCount(1), true);
+  assert.equal(isValidCustomCreditCount(MAX_CUSTOM_CREDITS), true);
+  assert.equal(isValidCustomCreditCount(0), false);
+  assert.equal(isValidCustomCreditCount(MAX_CUSTOM_CREDITS + 1), false);
+  assert.equal(isValidCustomCreditCount(1.5), false);
+  assert.equal(isValidCustomCreditCount('3'), false);
+});
 
 test('normalizes common Kenyan phone formats', () => {
   assert.equal(normalizeKenyanPhone('0712 345 678'), '254712345678');

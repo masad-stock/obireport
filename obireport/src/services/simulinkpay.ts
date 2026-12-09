@@ -4,6 +4,17 @@ import { timingSafeEqualHex } from '../utils/security.ts';
 
 const SIMULINKPAY_BASE_URL = 'https://simulinkpay.co.ke/api/v1';
 const SIMULINKPAY_TIMEOUT_MS = 15_000;
+export const MAX_PAYMENT_AMOUNT_KES = 150_000;
+export const CUSTOM_CREDIT_PRICE_KES = 150;
+export const MAX_CUSTOM_CREDITS = Math.floor(MAX_PAYMENT_AMOUNT_KES / CUSTOM_CREDIT_PRICE_KES);
+
+export function isValidCustomCreditCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= MAX_CUSTOM_CREDITS;
+}
+
+export function getCustomCreditAmountKes(credits: number): number {
+  return credits * CUSTOM_CREDIT_PRICE_KES;
+}
 
 export interface CreditPackage {
   id: string;
@@ -21,8 +32,8 @@ export const CREDIT_PACKAGES: CreditPackage[] = [
     name: 'Single Check',
     audience: 'For individual assignments',
     credits: 1,
-    amountKes: 150,
-    perCheckKes: 150,
+    amountKes: CUSTOM_CREDIT_PRICE_KES,
+    perCheckKes: CUSTOM_CREDIT_PRICE_KES,
     features: ['1 full similarity & AI report', 'PDF verification certificate', 'Up to 50 MB PDF, DOCX, or TXT'],
   },
   {
@@ -194,7 +205,7 @@ export class SimulinkPayError extends Error {
 }
 
 export async function getFeesQuote(amount: number): Promise<FeesQuoteResponse> {
-  if (amount < 1 || amount > 150000) {
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_PAYMENT_AMOUNT_KES) {
     throw new Error('Amount must be between 1 and 150,000 KES');
   }
   return simulinkPayFetch<FeesQuoteResponse>(`/fees/quote?amount=${amount}`);

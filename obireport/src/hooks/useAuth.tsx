@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { supabase, onAuthStateChange, signInWithGoogle, signOut as supabaseSignOut, type User } from '../lib/supabaseClient';
-import { fetchAuthMe } from '../services/api';
+import { ApiError, fetchAuthMe } from '../services/api';
 import type { DashboardStats, IntegrationsStatus, UserProfile } from '../types';
 
 interface AuthContextValue {
@@ -61,6 +61,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIntegrations(data.integrations);
       setAuthError(null);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await supabaseSignOut();
+        setUser(null);
+        setProfile(null);
+        setStats(DEFAULT_STATS);
+        setIntegrations(DEFAULT_INTEGRATIONS);
+        setAuthError(null);
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Unable to sync account profile.';
       setAuthError(msg);
     }

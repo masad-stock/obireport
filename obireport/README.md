@@ -66,6 +66,8 @@ For production reliability:
 The payment endpoint creates a pending purchase, sends an STK push, and reconciles the verified
 gateway callback. Never enable live credentials until the sandbox callback matrix passes:
 
+- Customers can choose a preset bundle or a custom whole-number quantity from 1 to 1,000 credits.
+  Custom quantities cost KES 150 per credit; preset bundles retain their volume discounts.
 - succeeded callback
 - failed callback
 - duplicate callback

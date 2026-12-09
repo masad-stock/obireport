@@ -6,7 +6,7 @@ import {
   initiateStkPayment,
   reconcilePendingPayments,
 } from '../../services/api';
-import type { CreditPackage, PaymentRecord } from '../../types';
+import type { CreditPackage, CustomCreditPricing, PaymentRecord } from '../../types';
 import { formatDateTime, formatKes } from '../../utils/formatters';
 
 interface BillingViewProps {
@@ -23,8 +23,10 @@ export function BillingView({
   onNotify,
 }: BillingViewProps) {
   const [packages, setPackages] = useState<CreditPackage[]>([]);
+  const [customCreditPricing, setCustomCreditPricing] = useState<CustomCreditPricing | null>(null);
   const [gatewayReady, setGatewayReady] = useState(simulinkpayConfigured);
   const [selectedPkgId, setSelectedPkgId] = useState<string>('scholar_pack');
+  const [customCredits, setCustomCredits] = useState('1');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -41,10 +43,13 @@ export function BillingView({
         options?.reconcile ? reconcilePendingPayments() : fetchPaymentHistory(),
       ]);
       setPackages(pkgRes.packages);
+      setCustomCreditPricing(pkgRes.customCredit);
       setGatewayReady(pkgRes.simulinkpayConfigured);
       setPayments(histRes.payments);
       setSelectedPkgId((prev) =>
-        pkgRes.packages.length > 0 && !pkgRes.packages.some((p) => p.id === prev)
+        pkgRes.packages.length > 0 &&
+        prev !== 'custom' &&
+        !pkgRes.packages.some((p) => p.id === prev)
           ? pkgRes.packages[0].id
           : prev
       );
@@ -79,17 +84,34 @@ export function BillingView({
   }, [hasPendingPayments, loadBilling, onRefreshProfile]);
 
   const selectedPackage = packages.find((p) => p.id === selectedPkgId);
+  const customSelected = selectedPkgId === 'custom';
+  const customCreditCount = Number(customCredits);
+  const isCustomCreditCountValid =
+    Number.isSafeInteger(customCreditCount) &&
+    customCreditCount >= 1 &&
+    customCreditCount <= (customCreditPricing?.maxCredits ?? 0);
+  const selectedCredits = customSelected ? customCreditCount : selectedPackage?.credits;
+  const selectedAmountKes = customSelected
+    ? isCustomCreditCountValid && customCreditPricing
+      ? customCreditCount * customCreditPricing.pricePerCreditKes
+      : undefined
+    : selectedPackage?.amountKes;
 
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedPackage || submitting) return;
+    if (submitting) return;
+    if (customSelected ? !isCustomCreditCountValid : !selectedPackage) return;
 
     setSubmitting(true);
     try {
-      const result = await initiateStkPayment({
-        packageId: selectedPackage.id,
-        phoneNumber,
-      });
+      const payload = customSelected
+        ? { packageId: 'custom', customCredits: customCreditCount, phoneNumber }
+        : selectedPackage
+          ? { packageId: selectedPackage.id, phoneNumber }
+          : null;
+      if (!payload) return;
+
+      const result = await initiateStkPayment(payload);
       onNotify({
         type: 'success',
         title: 'M-Pesa STK Push Sent',
@@ -191,7 +213,50 @@ export function BillingView({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setSelectedPkgId('custom')}
+              className={`text-left rounded-xl border p-4 transition-colors cursor-pointer ${
+                customSelected
+                  ? 'border-blue-700 dark:border-blue-500 bg-blue-50/40 dark:bg-blue-950/20'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Custom credit quantity
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Choose 1–{customCreditPricing?.maxCredits ?? '…'} credits · KES{' '}
+                {customCreditPricing?.pricePerCreditKes ?? '—'} per credit
+              </p>
+            </button>
           </div>
+          {customSelected && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <label
+                htmlFor="custom-credit-count"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Number of credits
+              </label>
+              <input
+                id="custom-credit-count"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={customCreditPricing?.maxCredits}
+                step={1}
+                required
+                value={customCredits}
+                onChange={(event) => setCustomCredits(event.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                Custom purchases are charged at the single-credit rate. Bundle discounts remain
+                available above.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-5">
@@ -228,26 +293,29 @@ export function BillingView({
                 />
               </div>
 
-              {selectedPackage && (
+              {selectedAmountKes !== undefined && selectedCredits !== undefined && (
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-sm">
                   <span className="text-slate-600 dark:text-slate-400">
-                    {selectedPackage.name} ({selectedPackage.credits} credits)
+                    {customSelected ? 'Custom purchase' : selectedPackage?.name} ({selectedCredits} credits)
                   </span>
                   <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                    KES {selectedPackage.amountKes.toLocaleString()}
+                    KES {selectedAmountKes.toLocaleString()}
                   </span>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={submitting || !selectedPackage}
+                disabled={
+                  submitting ||
+                  (customSelected ? !isCustomCreditCountValid : !selectedPackage)
+                }
                 className="w-full min-h-[48px] py-2.5 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-60 active:scale-[0.99] cursor-pointer"
               >
                 {submitting
                   ? 'Sending STK Push...'
-                  : selectedPackage
-                    ? `Send STK Push · KES ${selectedPackage.amountKes.toLocaleString()}`
+                  : selectedAmountKes !== undefined
+                    ? `Send STK Push · KES ${selectedAmountKes.toLocaleString()}`
                     : 'Select a package'}
               </button>
             </form>

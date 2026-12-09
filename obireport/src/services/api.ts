@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import type {
   CreditPackage,
+  CustomCreditPricing,
   DashboardStats,
   DocumentDetail,
   DocumentListResponse,
@@ -9,6 +10,16 @@ import type {
   PaymentRecord,
   UserProfile,
 } from '../types';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
 async function getBearerHeaders(): Promise<Record<string, string>> {
   const { data: { session } } = await supabase.auth.getSession();
@@ -32,7 +43,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
   const data = (await response.json().catch(() => ({}))) as { error?: string } & T;
   if (!response.ok) {
-    throw new Error(data.error || `Request failed (${response.status})`);
+    throw new ApiError(data.error || `Request failed (${response.status})`, response.status);
   }
   return data;
 }
@@ -202,6 +213,7 @@ export async function exportDocumentPdf(documentId: string, filename: string): P
 export async function fetchPaymentPackages(): Promise<{
   packages: CreditPackage[];
   simulinkpayConfigured: boolean;
+  customCredit: CustomCreditPricing;
 }> {
   return requestJson('/api/config');
 }
@@ -223,6 +235,7 @@ export async function fetchCreditBalance(): Promise<{ credits: number }> {
 
 export async function initiateStkPayment(payload: {
   packageId: string;
+  customCredits?: number;
   phoneNumber: string;
   documentId?: string;
 }): Promise<{ payment: PaymentRecord; message: string }> {

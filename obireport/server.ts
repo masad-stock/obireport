@@ -38,8 +38,12 @@ import { generateReportPdfBuffer } from './src/services/pdfExport.ts';
 import { processPendingDocuments, startDocumentWorker } from './src/queue/processor.ts';
 import {
   CREDIT_PACKAGES,
+  CUSTOM_CREDIT_PRICE_KES,
+  MAX_CUSTOM_CREDITS,
+  getCustomCreditAmountKes,
   getPaymentStatus,
   initiateStkPush,
+  isValidCustomCreditCount,
   isSimulinkPayConfigured,
   mapGatewayStatus,
   normalizeKenyanPhone,
@@ -76,10 +80,17 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader(
-    'Content-Security-Policy',
-    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co"
-  );
+  if (isProd) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co"
+    );
+  } else {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://localhost:* ws://127.0.0.1:*"
+    );
+  }
   if (isProd && (req.secure || req.header('x-forwarded-proto') === 'https')) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
@@ -159,6 +170,10 @@ app.get('/api/config', (_req: Request, res: Response) => {
       ...creditPackage,
       amountCents: creditPackage.amountKes * 100,
     })),
+    customCredit: {
+      pricePerCreditKes: CUSTOM_CREDIT_PRICE_KES,
+      maxCredits: MAX_CUSTOM_CREDITS,
+    },
   });
 });
 
@@ -550,8 +565,9 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
       return;
     }
 
-    const { packageId, phoneNumber, documentId } = req.body as {
+    const { packageId, customCredits, phoneNumber, documentId } = req.body as {
       packageId?: unknown;
+      customCredits?: unknown;
       phoneNumber?: unknown;
       documentId?: unknown;
     };
@@ -573,10 +589,30 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
       }
     }
 
-    const pkg = CREDIT_PACKAGES.find((p) => p.id === packageId);
-    if (!pkg) {
-      res.status(400).json({ error: 'Invalid package.' });
-      return;
+    let purchase: { name: string; credits: number; amountKes: number };
+    if (packageId === 'custom') {
+      if (!isValidCustomCreditCount(customCredits)) {
+        res.status(400).json({
+          error: `Choose a whole number of credits between 1 and ${MAX_CUSTOM_CREDITS}.`,
+        });
+        return;
+      }
+      purchase = {
+        name: 'Custom Credit Purchase',
+        credits: customCredits,
+        amountKes: getCustomCreditAmountKes(customCredits),
+      };
+    } else {
+      if (customCredits !== undefined) {
+        res.status(400).json({ error: 'Custom credits can only be used with the custom option.' });
+        return;
+      }
+      const pkg = CREDIT_PACKAGES.find((p) => p.id === packageId);
+      if (!pkg) {
+        res.status(400).json({ error: 'Invalid package.' });
+        return;
+      }
+      purchase = pkg;
     }
 
     const normalizedPhone = normalizeKenyanPhone(phoneNumber);
@@ -590,12 +626,12 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
     const paymentRecord = await createPayment({
       user_id: req.user.id,
       document_id: typeof documentId === 'string' ? documentId : undefined,
-      amount_cents: pkg.amountKes * 100,
-      credits_purchased: pkg.credits,
+      amount_cents: purchase.amountKes * 100,
+      credits_purchased: purchase.credits,
       currency: 'KES',
       phone_number: normalizedPhone,
       reference,
-      description: `${pkg.name} (${pkg.credits} ObiReport credits)`,
+      description: `${purchase.name} (${purchase.credits} ObiReport credits)`,
       status: 'pending',
     });
 
@@ -607,10 +643,10 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
     let stk;
     try {
       stk = await initiateStkPush({
-        amountKes: pkg.amountKes,
+        amountKes: purchase.amountKes,
         phoneNumber: normalizedPhone,
         reference,
-        description: paymentRecord.description || pkg.name,
+        description: paymentRecord.description || purchase.name,
         feeBearer: 'merchant',
         idempotencyKey: paymentRecord.id,
       });
@@ -645,7 +681,7 @@ app.post('/api/payments/initiate', requireAuth, authenticated(async (req, res) =
 
     res.status(201).json({
       payment: toPaymentRecord(updatedPayment),
-      message: `M-Pesa STK push sent to +${normalizedPhone}. Confirm on your handset to receive ${pkg.credits} credits.`,
+      message: `M-Pesa STK push sent to +${normalizedPhone}. Confirm on your handset to receive ${purchase.credits} credits.`,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to initiate payment.';
